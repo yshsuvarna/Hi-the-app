@@ -3,12 +3,67 @@ import { ThemedView } from '@/components/themed-view';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import * as Location from "expo-location";
 import { Magnetometer } from "expo-sensors";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Alert, Button, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import io, { Socket } from 'socket.io-client';
 
-// --- Hardcoded users (without locations) ---
-const ADMIN = { id: "0", username: "yash", password: "adminpass" };
-const FRIENDS = [
+// --- Type definitions ---
+interface User {
+  id: string;
+  username: string;
+  password?: string;
+  isOnline?: boolean;
+}
+
+interface Notification {
+  id?: string;
+  msg: string;
+  fromUserId?: string;
+  toUserId?: string;
+  distance?: number;
+}
+
+interface FriendLocation {
+  distance: number;
+  bearing: number;
+}
+
+interface MiniCompassProps {
+  heading: number;
+  friendBearing: number;
+  friendName: string;
+  distance: number;
+}
+
+interface ServerLocation {
+  latitude: number;
+  longitude: number;
+  altitude?: number | null;
+  accuracy?: number | null;
+  heading?: number | null;
+  speed?: number | null;
+}
+
+// --- Configuration ---
+// For development, you can manually set your machine's IP address here
+const DEV_SERVER_IP = '192.168.1.6'; // Replace with your actual IP address
+
+// Enhanced server URL configuration with fallback
+const getServerUrl = () => {
+  if (Platform.OS === 'web') {
+    // Try localhost first, then 127.0.0.1
+    return 'http://localhost:3001';
+  } else {
+    // Use your machine's IP for mobile
+    return `http://${DEV_SERVER_IP}:3001`;
+  }
+};
+
+const SERVER_URL = getServerUrl();
+
+// --- Hardcoded users (for login only) ---
+const ADMIN: User = { id: "0", username: "yash", password: "adminpass" };
+const FRIENDS: User[] = [
   { id: "1", username: "alice", password: "pass1" },
   { id: "2", username: "bob", password: "pass2" },
   { id: "3", username: "charlie", password: "pass3" },
@@ -18,13 +73,80 @@ const FRIENDS = [
 
 const USERS = [ADMIN, ...FRIENDS];
 
+// Mini Compass Component
+function MiniCompass({ heading, friendBearing, friendName, distance }: MiniCompassProps) {
+  const borderColor = useThemeColor({ light: '#ddd', dark: '#444' }, 'text');
+  const backgroundColor = useThemeColor({ light: '#f8f9fa', dark: '#2a2a2a' }, 'background');
+  const textColor = useThemeColor({}, 'text');
+  const accentColor = useThemeColor({ light: '#007AFF', dark: '#0A84FF' }, 'tint');
+
+  const compassSize = 120;
+  const center = compassSize / 2;
+  
+  // Calculate the angle difference between current heading and friend direction
+  const angleDiff = friendBearing - heading;
+  
+  // Friend position on compass (relative to current heading)
+  const friendAngle = (angleDiff * Math.PI) / 180;
+  const friendX = center + (center - 20) * Math.sin(friendAngle);
+  const friendY = center - (center - 20) * Math.cos(friendAngle);
+
+  return (
+    <ThemedView style={[styles.compassContainer, { backgroundColor, borderColor }]}>
+      <ThemedText style={[styles.compassTitle, { color: textColor }]}>
+        Direction to {friendName}
+      </ThemedText>
+      <ThemedText style={[styles.compassDistance, { color: textColor }]}>
+        {distance.toFixed(1)} km away
+      </ThemedText>
+      
+      <ThemedView style={[styles.compass, { width: compassSize, height: compassSize, borderColor }]}>
+        {/* North indicator */}
+        <ThemedView style={[styles.northIndicator, { borderColor }]} />
+        
+        {/* Friend indicator */}
+        <ThemedView 
+          style={[
+            styles.friendIndicator, 
+            { 
+              left: friendX - 8, 
+              top: friendY - 8,
+              backgroundColor: accentColor 
+            }
+          ]} 
+        />
+        
+        {/* Center dot */}
+        <ThemedView style={[styles.centerDot, { backgroundColor: textColor }]} />
+        
+        {/* Direction labels */}
+        <ThemedText style={[styles.compassLabel, styles.northLabel, { color: textColor }]}>N</ThemedText>
+        <ThemedText style={[styles.compassLabel, styles.eastLabel, { color: textColor }]}>E</ThemedText>
+        <ThemedText style={[styles.compassLabel, styles.southLabel, { color: textColor }]}>S</ThemedText>
+        <ThemedText style={[styles.compassLabel, styles.westLabel, { color: textColor }]}>W</ThemedText>
+      </ThemedView>
+      
+      <ThemedText style={[styles.compassInstruction, { color: textColor }]}>
+        Turn {angleDiff > 0 ? 'right' : 'left'} {Math.abs(angleDiff).toFixed(0)}° to face {friendName}
+      </ThemedText>
+    </ThemedView>
+  );
+}
+
 export default function HomeScreen() {
-  const [currentUser, setCurrentUser] = useState(null);
-  const [heading, setHeading] = useState(0);
-  const [location, setLocation] = useState(null);
-  const [notifications, setNotifications] = useState([]);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [heading, setHeading] = useState<number>(0);
+  const [location, setLocation] = useState<Location.LocationObjectCoords | null>(null);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [selectedFriend, setSelectedFriend] = useState<User | null>(null);
+  const [friendLocations, setFriendLocations] = useState<Record<string, ServerLocation>>({});
+  const [onlineUsers, setOnlineUsers] = useState<User[]>([]);
+  const [isConnected, setIsConnected] = useState<boolean>(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+
+  const socketRef = useRef<Socket | null>(null);
 
   // Theme colors - all hooks must be called at the top level
   const backgroundColor = useThemeColor({}, 'background');
@@ -33,6 +155,192 @@ export default function HomeScreen() {
   const cardBackgroundColor = useThemeColor({ light: '#f5f5f5', dark: '#2a2a2a' }, 'background');
   const notificationBackgroundColor = useThemeColor({ light: '#e8f5e8', dark: '#1a3d1a' }, 'background');
   const placeholderTextColor = useThemeColor({ light: '#666', dark: '#999' }, 'text');
+
+  // --- Socket.io setup ---
+  useEffect(() => {
+    console.log('Attempting to connect to server:', SERVER_URL);
+    
+    // Initialize socket connection with more robust configuration
+    socketRef.current = io(SERVER_URL, {
+      transports: ['websocket', 'polling'],
+      timeout: 20000,
+      forceNew: true,
+      reconnection: true,
+      reconnectionDelay: 1000,
+      reconnectionAttempts: 5,
+      maxReconnectionAttempts: 5
+    });
+
+    socketRef.current.on('connect', () => {
+      console.log('✅ Connected to server successfully');
+      setIsConnected(true);
+      setConnectionError(null);
+    });
+
+    socketRef.current.on('disconnect', (reason) => {
+      console.log('❌ Disconnected from server:', reason);
+      setIsConnected(false);
+      setConnectionError(`Disconnected: ${reason}`);
+    });
+
+    socketRef.current.on('connect_error', (error) => {
+      console.error('❌ Connection error:', error);
+      setIsConnected(false);
+      setConnectionError(`Connection failed: ${error.message}`);
+    });
+
+    socketRef.current.on('reconnect', (attemptNumber) => {
+      console.log('🔄 Reconnected to server after', attemptNumber, 'attempts');
+      setIsConnected(true);
+      setConnectionError(null);
+    });
+
+    socketRef.current.on('reconnect_error', (error) => {
+      console.error('🔄 Reconnection failed:', error);
+      setConnectionError(`Reconnection failed: ${error.message}`);
+    });
+
+    socketRef.current.on('onlineUsersUpdate', (users: User[]) => {
+      setOnlineUsers(users);
+    });
+
+    socketRef.current.on('userLocationUpdate', (data: { userId: string, location: ServerLocation }) => {
+      setFriendLocations(prev => ({
+        ...prev,
+        [data.userId]: data.location
+      }));
+    });
+
+    socketRef.current.on('waveSuccess', (data: { fromUserId: string, toUserId: string, message: string, distance: number }) => {
+      setNotifications(prev => [
+        ...prev,
+        {
+          id: Date.now().toString(),
+          msg: `${data.fromUserId === currentUser?.id ? 'You' : 'Someone'} ${data.message}`,
+          fromUserId: data.fromUserId,
+          toUserId: data.toUserId,
+          distance: data.distance
+        }
+      ]);
+    });
+
+    socketRef.current.on('waveDirectionError', (data: { targetBearing: number, currentHeading: number, message: string }) => {
+      Alert.alert("Turn Direction", data.message);
+    });
+
+    socketRef.current.on('waveError', (data: { message: string }) => {
+      Alert.alert("Wave Error", data.message);
+    });
+
+    return () => {
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+      }
+    };
+  }, []);
+
+  // Join room when user logs in
+  useEffect(() => {
+    if (currentUser && socketRef.current && isConnected) {
+      socketRef.current.emit('join', currentUser.id);
+    }
+  }, [currentUser, isConnected]);
+
+  // --- Web location helper ---
+  const getWebLocation = (): Promise<Location.LocationObjectCoords> => {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('Geolocation is not supported by this browser.'));
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          resolve({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            altitude: position.coords.altitude,
+            accuracy: position.coords.accuracy,
+            altitudeAccuracy: position.coords.altitudeAccuracy,
+            heading: position.coords.heading,
+            speed: position.coords.speed,
+          });
+        },
+        (error) => {
+          reject(error);
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 60000,
+        }
+      );
+    });
+  };
+
+  // --- Location subscription ---
+  useEffect(() => {
+    (async () => {
+      try {
+        let coords: Location.LocationObjectCoords;
+        
+        if (Platform.OS === 'web') {
+          // Use web geolocation API
+          coords = await getWebLocation();
+        } else {
+          // Use Expo Location for mobile
+          let { status } = await Location.requestForegroundPermissionsAsync();
+          if (status !== "granted") {
+            Alert.alert("Permission Required", "Location permission is needed for the compass feature.");
+            return;
+          }
+          let loc = await Location.getCurrentPositionAsync({});
+          coords = loc.coords;
+        }
+        
+        setLocation(coords);
+        
+        // Send location to server if user is logged in
+        if (currentUser && socketRef.current && isConnected) {
+          socketRef.current.emit('locationUpdate', {
+            userId: currentUser.id,
+            location: {
+              latitude: coords.latitude,
+              longitude: coords.longitude,
+              altitude: coords.altitude,
+              accuracy: coords.accuracy,
+              heading: coords.heading,
+              speed: coords.speed,
+            }
+          });
+        }
+        
+      } catch (error) {
+        Alert.alert("Location Error", "Could not get your current location. Please enable location services.");
+      }
+    })();
+  }, [currentUser, isConnected]);
+
+  // Send location updates periodically
+  useEffect(() => {
+    if (!currentUser || !location || !socketRef.current || !isConnected) return;
+
+    const interval = setInterval(() => {
+      socketRef.current?.emit('locationUpdate', {
+        userId: currentUser.id,
+        location: {
+          latitude: location.latitude,
+          longitude: location.longitude,
+          altitude: location.altitude,
+          accuracy: location.accuracy,
+          heading: location.heading,
+          speed: location.speed,
+        }
+      });
+    }, 5000); // Update every 5 seconds
+
+    return () => clearInterval(interval);
+  }, [currentUser, location, isConnected]);
 
   // --- Compass subscription ---
   useEffect(() => {
@@ -58,46 +366,113 @@ export default function HomeScreen() {
     }
   }, []);
 
-  // --- Location subscription ---
-  useEffect(() => {
-    (async () => {
-      let { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== "granted") {
-        Alert.alert("Permission Required", "Location permission is needed for the compass feature.");
-        return;
-      }
-      try {
-        let loc = await Location.getCurrentPositionAsync({});
-        setLocation(loc.coords);
-      } catch (error) {
-        Alert.alert("Location Error", "Could not get your current location.");
-      }
-    })();
-  }, []);
-
   // --- Helpers ---
-  function handleLogin() {
+  // Enhanced login function with better error handling
+  async function handleLogin() {
     const { username, password } = loginForm;
     if (!username || !password) {
       Alert.alert("Error", "Please enter both username and password");
       return;
     }
 
-    const user = USERS.find((u) => u.username === username && u.password === password);
-    if (user) {
-      setCurrentUser(user);
-      setLoginForm({ username: "", password: "" });
-    } else {
-      Alert.alert("Error", "Invalid username or password");
+    setIsLoading(true);
+    
+    try {
+      console.log('Attempting login to:', `${SERVER_URL}/api/auth/login`);
+      
+      const response = await fetch(`${SERVER_URL}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ username, password }),
+      });
+
+      console.log('Login response status:', response.status);
+      
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const data = await response.json();
+      console.log('Login response data:', data);
+
+      if (data.success && data.user) {
+        setCurrentUser(data.user);
+        setLoginForm({ username: "", password: "" });
+        
+        // Load friend locations from server
+        loadFriendLocations();
+        
+        // Load notifications
+        loadNotifications(data.user.id);
+      } else {
+        Alert.alert("Error", data.message || "Invalid username or password");
+      }
+    } catch (error) {
+      console.error('Login error:', error);
+      Alert.alert("Error", `Could not connect to server: ${error.message}. Please check if the server is running on ${SERVER_URL}`);
+    } finally {
+      setIsLoading(false);
     }
   }
 
-  function logout() {
+  async function logout() {
+    if (currentUser) {
+      try {
+        await fetch(`${SERVER_URL}/api/auth/logout`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ userId: currentUser.id }),
+        });
+      } catch (error) {
+        console.error('Logout error:', error);
+      }
+    }
+    
     setCurrentUser(null);
     setNotifications([]);
+    setSelectedFriend(null);
+    setFriendLocations({});
+    setOnlineUsers([]);
   }
 
-  function distanceKm(lat1, lon1, lat2, lon2) {
+  async function loadFriendLocations() {
+    try {
+      const response = await fetch(`${SERVER_URL}/api/locations`);
+      const data = await response.json();
+      
+      if (data.success) {
+        setFriendLocations(data.locations);
+      }
+    } catch (error) {
+      console.error('Load locations error:', error);
+    }
+  }
+
+  async function loadNotifications(userId: string) {
+    try {
+      const response = await fetch(`${SERVER_URL}/api/notifications/${userId}`);
+      const data = await response.json();
+      
+      if (data.success) {
+        const formattedNotifications = data.notifications.map((notif: any) => ({
+          id: notif.id,
+          msg: `${notif.fromUsername} ${notif.message}`,
+          fromUserId: notif.fromUserId,
+          toUserId: notif.toUserId,
+          distance: notif.distance
+        }));
+        setNotifications(formattedNotifications);
+      }
+    } catch (error) {
+      console.error('Load notifications error:', error);
+    }
+  }
+
+  function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const R = 6371;
     const dLat = ((lat2 - lat1) * Math.PI) / 180;
     const dLon = ((lon2 - lon1) * Math.PI) / 180;
@@ -109,7 +484,7 @@ export default function HomeScreen() {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  function bearing(lat1, lon1, lat2, lon2) {
+  function bearing(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const dLon = ((lon2 - lon1) * Math.PI) / 180;
     const y = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180);
     const x =
@@ -121,7 +496,7 @@ export default function HomeScreen() {
     return (brng + 360) % 360;
   }
 
-  function directionArrow(angle) {
+  function directionArrow(angle: number): string {
     if (angle < 22.5 || angle >= 337.5) return " North";
     if (angle < 67.5) return " NE";
     if (angle < 112.5) return " East";
@@ -133,43 +508,34 @@ export default function HomeScreen() {
   }
 
   // --- Wave logic ---
-  function waveAt(friend) {
+  function waveAt(friend: User) {
     if (!location) {
       Alert.alert("Location Required", "Please wait for location to be detected.");
       return;
     }
 
-    // For demo purposes, we'll simulate friend locations
-    // In a real app, friends would share their actual locations
-    const friendLocations = {
-      "yash": { lat: 19.076, lon: 72.877 }, // Mumbai
-      "alice": { lat: 28.6139, lon: 77.209 }, // Delhi
-      "bob": { lat: 51.5074, lon: -0.1278 }, // London
-      "charlie": { lat: 40.7128, lon: -74.006 }, // NY
-      "diana": { lat: 34.0522, lon: -118.2437 }, // LA
-      "eva": { lat: 35.6895, lon: 139.6917 }, // Tokyo
-    };
-
-    const friendLocation = friendLocations[friend.username];
-    if (!friendLocation) {
-      Alert.alert("Error", "Friend location not available");
+    if (!currentUser || !socketRef.current || !isConnected) {
+      Alert.alert("Connection Error", "Not connected to server.");
       return;
     }
 
-    const dist = distanceKm(location.latitude, location.longitude, friendLocation.lat, friendLocation.lon);
-    const brng = bearing(location.latitude, location.longitude, friendLocation.lat, friendLocation.lon);
+    // Send wave request to server
+    socketRef.current.emit('wave', {
+      fromUserId: currentUser.id,
+      toUserId: friend.id,
+      heading: heading
+    });
+  }
 
-    const diff = Math.abs(heading - brng);
-    if (diff < 20) {
-      setNotifications((prev) => [
-        ...prev,
-        {
-          msg: ` ${currentUser.username} waved at ${friend.username} (~${dist.toFixed(1)} km away)!`,
-        },
-      ]);
-    } else {
-      Alert.alert("Turn Direction", `Turn towards ${friend.username}: ${directionArrow(brng)}`);
-    }
+  // Get friend location and bearing for compass
+  function getFriendLocation(friend: User): FriendLocation | null {
+    const friendLocation = friendLocations[friend.id];
+    if (!friendLocation || !location) return null;
+
+    const dist = distanceKm(location.latitude, location.longitude, friendLocation.latitude, friendLocation.longitude);
+    const brng = bearing(location.latitude, location.longitude, friendLocation.latitude, friendLocation.longitude);
+    
+    return { distance: dist, bearing: brng };
   }
 
   // --- UI ---
@@ -179,6 +545,24 @@ export default function HomeScreen() {
         <ThemedText type="title" style={styles.title}>Hi The App</ThemedText>
         <ThemedText type="subtitle" style={styles.subtitle}>Login to start waving!</ThemedText>
         
+        {/* Connection status */}
+        <ThemedView style={[styles.statusContainer, { backgroundColor: cardBackgroundColor }]}>
+          <ThemedText style={[styles.statusText, { color: isConnected ? 'green' : 'red' }]}>
+            Server: {isConnected ? 'Connected' : 'Disconnected'}
+          </ThemedText>
+          {connectionError && (
+            <ThemedText style={[styles.statusText, { color: 'red', fontSize: 12 }]}>
+              {connectionError}
+            </ThemedText>
+          )}
+          <ThemedText style={[styles.statusText, { fontSize: 12, opacity: 0.7 }]}>
+            Server URL: {SERVER_URL}
+          </ThemedText>
+          <ThemedText style={[styles.statusText, { fontSize: 12, opacity: 0.7 }]}>
+            Platform: {Platform.OS}
+          </ThemedText>
+        </ThemedView>
+        
         <ThemedView style={styles.formContainer}>
           <TextInput
             style={[styles.input, { borderColor, color: textColor }]}
@@ -187,6 +571,7 @@ export default function HomeScreen() {
             value={loginForm.username}
             onChangeText={(text) => setLoginForm({ ...loginForm, username: text })}
             autoCapitalize="none"
+            editable={!isLoading}
           />
           <TextInput
             style={[styles.input, { borderColor, color: textColor }]}
@@ -195,8 +580,13 @@ export default function HomeScreen() {
             value={loginForm.password}
             onChangeText={(text) => setLoginForm({ ...loginForm, password: text })}
             secureTextEntry
+            editable={!isLoading}
           />
-          <Button title="Login" onPress={handleLogin} />
+          <Button 
+            title={isLoading ? "Logging in..." : "Login"} 
+            onPress={handleLogin} 
+            disabled={isLoading || !isConnected}
+          />
         </ThemedView>
 
         <ThemedView style={[styles.helpContainer, { backgroundColor: cardBackgroundColor }]}>
@@ -221,28 +611,79 @@ export default function HomeScreen() {
       </ThemedView>
 
       <ThemedView style={[styles.statusContainer, { backgroundColor: cardBackgroundColor }]}>
-        <ThemedText style={styles.statusText}>Heading: {heading.toFixed(0)}</ThemedText>
+        <ThemedText style={[styles.statusText, { color: isConnected ? 'green' : 'red' }]}>
+          Server: {isConnected ? 'Connected' : 'Disconnected'}
+        </ThemedText>
+        {connectionError && (
+          <ThemedText style={[styles.statusText, { color: 'red', fontSize: 12 }]}>
+            {connectionError}
+          </ThemedText>
+        )}
+        <ThemedText style={styles.statusText}>Heading: {heading.toFixed(0)}°</ThemedText>
         <ThemedText style={styles.statusText}>
           Location: {location ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : "Loading..."}
         </ThemedText>
+        <ThemedText style={styles.statusText}>Online Users: {onlineUsers.length}</ThemedText>
       </ThemedView>
+
+      {/* Mini Compass */}
+      {selectedFriend && location && (
+        <MiniCompass
+          heading={heading}
+          friendBearing={getFriendLocation(selectedFriend)?.bearing || 0}
+          friendName={selectedFriend.username}
+          distance={getFriendLocation(selectedFriend)?.distance || 0}
+        />
+      )}
 
       <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Friends</ThemedText>
       <FlatList
         data={friendsList}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <ThemedView style={styles.friendItem}>
-            <Button title={`Wave at ${item.username}`} onPress={() => waveAt(item)} />
-          </ThemedView>
-        )}
+        renderItem={({ item }) => {
+          const friendLocation = getFriendLocation(item);
+          const isOnline = onlineUsers.some(user => user.id === item.id);
+          return (
+            <ThemedView style={[styles.friendItem, { borderColor }]}>
+              <ThemedView style={styles.friendInfo}>
+                <ThemedView style={styles.friendNameContainer}>
+                  <ThemedText style={[styles.friendName, { color: textColor }]}>{item.username}</ThemedText>
+                  <ThemedView style={[styles.onlineIndicator, { backgroundColor: isOnline ? 'green' : 'gray' }]} />
+                </ThemedView>
+                {friendLocation && (
+                  <ThemedText style={[styles.friendDistance, { color: textColor }]}>
+                    {friendLocation.distance.toFixed(1)} km • {directionArrow(friendLocation.bearing)}
+                  </ThemedText>
+                )}
+              </ThemedView>
+              <ThemedView style={styles.friendActions}>
+                <TouchableOpacity 
+                  style={[styles.compassButton, { borderColor }]}
+                  onPress={() => setSelectedFriend(selectedFriend?.id === item.id ? null : item)}
+                  disabled={!friendLocation}
+                >
+                  <ThemedText style={[styles.compassButtonText, { color: textColor }]}>
+                    {selectedFriend?.id === item.id ? 'Hide' : 'Show'} Compass
+                  </ThemedText>
+                </TouchableOpacity>
+                <Button 
+                  title="Wave" 
+                  onPress={() => waveAt(item)} 
+                  disabled={!friendLocation || !isConnected}
+                />
+              </ThemedView>
+            </ThemedView>
+          );
+        }}
       />
 
       {notifications.length > 0 && (
         <>
           <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Notifications</ThemedText>
-          {notifications.map((n, i) => (
-            <ThemedText key={i} style={[styles.notification, { backgroundColor: notificationBackgroundColor }]}>{n.msg}</ThemedText>
+          {notifications.slice(-5).map((n, i) => (
+            <ThemedText key={n.id || i} style={[styles.notification, { backgroundColor: notificationBackgroundColor }]}>
+              {n.msg}
+            </ThemedText>
           ))}
         </>
       )}
@@ -323,13 +764,139 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
   },
   friendItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
     margin: 5,
     width: "100%",
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  friendInfo: {
+    flex: 1,
+  },
+  friendNameContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 4,
+  },
+  friendName: {
+    fontSize: 16,
+    fontWeight: "bold",
+    marginRight: 8,
+  },
+  onlineIndicator: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  friendDistance: {
+    fontSize: 12,
+    opacity: 0.7,
+  },
+  friendActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  compassButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  compassButtonText: {
+    fontSize: 12,
+    fontWeight: "500",
   },
   notification: {
     padding: 10,
     borderRadius: 5,
     marginBottom: 5,
     fontSize: 14,
+  },
+  // Compass styles
+  compassContainer: {
+    width: "100%",
+    padding: 15,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 20,
+    alignItems: "center",
+  },
+  compassTitle: {
+    fontSize: 16,
+    fontWeight: "bold",
+    marginBottom: 4,
+  },
+  compassDistance: {
+    fontSize: 14,
+    marginBottom: 10,
+    opacity: 0.7,
+  },
+  compass: {
+    borderWidth: 2,
+    borderRadius: 60,
+    position: "relative",
+    marginBottom: 10,
+  },
+  northIndicator: {
+    position: "absolute",
+    top: 2,
+    left: "50%",
+    marginLeft: -3,
+    width: 6,
+    height: 12,
+    borderTopLeftRadius: 3,
+    borderTopRightRadius: 3,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+  },
+  friendIndicator: {
+    position: "absolute",
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+  },
+  centerDot: {
+    position: "absolute",
+    top: "50%",
+    left: "50%",
+    marginTop: -2,
+    marginLeft: -2,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+  compassLabel: {
+    position: "absolute",
+    fontSize: 12,
+    fontWeight: "bold",
+  },
+  northLabel: {
+    top: 2,
+    left: "50%",
+    marginLeft: -6,
+  },
+  eastLabel: {
+    right: 2,
+    top: "50%",
+    marginTop: -6,
+  },
+  southLabel: {
+    bottom: 2,
+    left: "50%",
+    marginLeft: -6,
+  },
+  westLabel: {
+    left: 2,
+    top: "50%",
+    marginTop: -6,
+  },
+  compassInstruction: {
+    fontSize: 12,
+    textAlign: "center",
+    opacity: 0.8,
   },
 });

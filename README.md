@@ -1,113 +1,161 @@
-﻿# Hi The App - Admin MVP v0.1
+﻿# Hi The App - Real-time Location Sharing
 
-##  Project Overview
-A React Native (Expo) MVP app with:
-- **Login form** - Username/password authentication
-- **Real user location** - Uses actual GPS coordinates
-- One **admin user** (Yash) 
-- 5 **friend accounts**
-- Friends can **only see & wave at admin**
-- Admin can **see all 5 friends**, wave at them, and get waves back
-- Shows **directional compass arrow** guiding user to turn toward a friend
+A React Native app with real-time location sharing and compass-based friend finding using Socket.io and SQLite.
 
-##  Login Credentials
+## Features
 
-### Admin
-- **Username**: yash
-- **Password**: adminpass
+- **Real-time Location Sharing**: Users share their actual GPS locations with friends
+- **Live Compass Navigation**: Visual compass showing direction and distance to friends
+- **Wave System**: Wave at friends when facing their direction
+- **Online Status**: See which friends are currently online
+- **Cross-platform**: Works on iOS, Android, and Web
+- **Real-time Updates**: Instant location updates via WebSocket
 
-### Friends  
-- **alice** / pass1
-- **bob** / pass2  
-- **charlie** / pass3
-- **diana** / pass4
-- **eva** / pass5
+## Architecture
 
-##  Running the App
+### Frontend (React Native + Expo)
+- **Location Services**: Uses Expo Location for GPS on mobile, Web Geolocation API for web
+- **Compass**: Real magnetometer on mobile, simulated on web
+- **Real-time Communication**: Socket.io client for live updates
+- **TypeScript**: Full type safety
 
-### Development
+### Backend (Node.js + Express + Socket.io)
+- **Database**: SQLite for user data, locations, and notifications
+- **Real-time**: Socket.io for live location updates and wave notifications
+- **REST API**: Express endpoints for authentication and data retrieval
+- **TypeScript**: Full type safety on server
+
+## Setup Instructions
+
+### 1. Start the Server
+
 ```bash
-npx expo start
+cd server
+npm install
+npm run build
+npm run dev
 ```
 
-Then:
-- Press `a` for Android
-- Press `i` for iOS  
-- Press `w` for web
-- Scan QR code with Expo Go app
+The server will start on `http://localhost:3001`
 
-### Building APK for Distribution
+### 2. Start the React Native App
 
-1. **Configure EAS Build**
 ```bash
-eas build:configure
+npm install
+npm run web    # For web version
+npm run ios    # For iOS
+npm run android # For Android
 ```
 
-2. **Build APK**
+### 3. Login and Test
+
+Use these demo accounts:
+- **Admin**: `yash` / `adminpass`
+- **Friends**: `alice/pass1`, `bob/pass2`, `charlie/pass3`, `diana/pass4`, `eva/pass5`
+
+## How It Works
+
+### Real-time Location Sharing
+
+1. **Location Detection**: App automatically detects your GPS location
+2. **Server Sync**: Location is sent to server every 5 seconds
+3. **Live Updates**: Other users receive your location updates instantly
+4. **Privacy**: Only logged-in friends can see your location
+
+### Compass Navigation
+
+1. **Friend Selection**: Tap "Show Compass" next to any friend
+2. **Visual Direction**: Compass shows exact direction to friend
+3. **Distance Display**: Shows distance in kilometers
+4. **Turn Instructions**: Tells you which way to turn to face friend
+
+### Wave System
+
+1. **Face Friend**: Use compass to face your friend's direction
+2. **Wave**: Tap "Wave" button when facing the right direction
+3. **Success**: If within 20° of correct direction, wave succeeds
+4. **Notifications**: Both users get notified of successful waves
+
+### Online Status
+
+- **Green Dot**: Friend is online and sharing location
+- **Gray Dot**: Friend is offline
+- **Real-time**: Status updates instantly when friends come online/offline
+
+## Technical Details
+
+### Location Accuracy
+- **Mobile**: Uses device GPS with high accuracy
+- **Web**: Uses browser geolocation API
+- **Update Frequency**: Every 5 seconds
+- **Storage**: Latest location stored in SQLite database
+
+### Real-time Communication
+- **Protocol**: WebSocket via Socket.io
+- **Events**: Location updates, wave notifications, online status
+- **Reliability**: Automatic reconnection on connection loss
+
+### Database Schema
+- **Users**: ID, username, password, online status
+- **Locations**: User ID, lat/lng, timestamp, GPS metadata
+- **Notifications**: Wave history with distance and timestamp
+
+### Security Notes
+- **Demo Only**: Uses plain text passwords (use proper hashing in production)
+- **CORS**: Currently allows all origins (restrict in production)
+- **Authentication**: Simple token-based (use JWT in production)
+
+## Development
+
+### Server Development
 ```bash
-# For local build (requires Android SDK)
-eas build -p android --profile preview --local
-
-# For cloud build (recommended)
-eas build -p android --profile preview
+cd server
+npm run dev  # Auto-restart on changes
 ```
 
-3. **Share APK**
-- Download the APK from the build link
-- Share with friends via WhatsApp, email, etc.
-- Friends need to enable "Install unknown apps" on Android
-
-##  How It Works
-
-1. **Login Form** - Enter username and password (no account list shown)
-2. **Location Permission** - Grant location access for real GPS coordinates
-3. **Real Location** - App uses your actual GPS location
-4. **Wave at Friends** - Tap "Wave at [friend]" button
-5. **Directional Guidance** - If not facing the right direction, get an alert with compass direction
-6. **Success** - When facing within 20 of friend, wave succeeds and shows notification
-
-##  Features
-
-- **Login Form** - Clean username/password input
-- **Real-time Compass** - Uses device magnetometer
-- **Actual GPS Location** - Uses your real location (not hardcoded)
-- **Directional Arrows** - Shows North, NE, East, SE, South, SW, West, NW
-- **Distance Display** - Shows approximate distance to friends in km
-- **Wave Notifications** - Success messages when waves are sent
-- **Logout Function** - Easy logout button
-
-##  Tech Stack
-
-- **React Native** with Expo SDK 54
-- **expo-location** for real GPS
-- **expo-sensors** for magnetometer/compass
-- **TypeScript** support
-- **Expo Router** for navigation
-
-##  Project Structure
-
-```
-hi-the-app/
- app/
-    (tabs)/
-        index.tsx    # Main app component (326 lines)
- assets/              # Images and fonts
- components/          # Reusable components  
- package.json         # Dependencies
+### Client Development
+```bash
+npm run web  # Web development server
 ```
 
-##  Key Changes Made
+### Building for Production
+```bash
+# Server
+cd server
+npm run build
+npm start
 
-1. **Login Form** - Replaced account list with username/password form
-2. **Real Location** - Uses actual GPS coordinates instead of hardcoded locations
-3. **Better UI** - Improved styling and user experience
-4. **Location Status** - Shows current GPS coordinates
-5. **Logout Button** - Easy way to switch users
+# Client
+npm run build  # Build for production
+```
 
-##  Next Steps
+## Troubleshooting
 
-1. Test on physical devices (compass needs real hardware)
-2. Build and distribute APK to friends
-3. Test wave functionality between users
-4. Consider adding real-time location sharing between friends
-5. Add push notifications for incoming waves
+### Location Not Working
+- **Web**: Allow location permission in browser
+- **Mobile**: Enable location services in device settings
+- **Network**: Check if server is running on correct port
+
+### Connection Issues
+- **Server URL**: Update `SERVER_URL` in `app/(tabs)/index.tsx` for your network
+- **Firewall**: Ensure port 3001 is accessible
+- **CORS**: Check browser console for CORS errors
+
+### Compass Issues
+- **Mobile**: Calibrate device compass
+- **Web**: Compass is simulated for demo purposes
+- **Accuracy**: Real compass accuracy varies by device
+
+## Future Enhancements
+
+- [ ] User registration and proper authentication
+- [ ] Group location sharing
+- [ ] Location history and tracking
+- [ ] Push notifications for waves
+- [ ] Map view integration
+- [ ] Privacy controls and location sharing permissions
+- [ ] Real web compass using device orientation API
+
+## License
+
+MIT License - Feel free to use and modify for your projects!
