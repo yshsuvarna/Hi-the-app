@@ -1,50 +1,113 @@
-# Welcome to your Expo app 👋
+﻿# Hi The App - Admin MVP v0.1
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+##  Project Overview
+A React Native (Expo) MVP app with:
+- **Login form** - Username/password authentication
+- **Real user location** - Uses actual GPS coordinates
+- One **admin user** (Yash) 
+- 5 **friend accounts**
+- Friends can **only see & wave at admin**
+- Admin can **see all 5 friends**, wave at them, and get waves back
+- Shows **directional compass arrow** guiding user to turn toward a friend
 
-## Get started
+##  Login Credentials
 
-1. Install dependencies
+### Admin
+- **Username**: yash
+- **Password**: adminpass
 
-   ```bash
-   npm install
-   ```
+### Friends  
+- **alice** / pass1
+- **bob** / pass2  
+- **charlie** / pass3
+- **diana** / pass4
+- **eva** / pass5
 
-2. Start the app
+##  Running the App
 
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
+### Development
 ```bash
-npm run reset-project
+npx expo start
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+Then:
+- Press `a` for Android
+- Press `i` for iOS  
+- Press `w` for web
+- Scan QR code with Expo Go app
 
-## Learn more
+### Building APK for Distribution
 
-To learn more about developing your project with Expo, look at the following resources:
+1. **Configure EAS Build**
+```bash
+eas build:configure
+```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+2. **Build APK**
+```bash
+# For local build (requires Android SDK)
+eas build -p android --profile preview --local
 
-## Join the community
+# For cloud build (recommended)
+eas build -p android --profile preview
+```
 
-Join our community of developers creating universal apps.
+3. **Share APK**
+- Download the APK from the build link
+- Share with friends via WhatsApp, email, etc.
+- Friends need to enable "Install unknown apps" on Android
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+##  How It Works
+
+1. **Login Form** - Enter username and password (no account list shown)
+2. **Location Permission** - Grant location access for real GPS coordinates
+3. **Real Location** - App uses your actual GPS location
+4. **Wave at Friends** - Tap "Wave at [friend]" button
+5. **Directional Guidance** - If not facing the right direction, get an alert with compass direction
+6. **Success** - When facing within 20 of friend, wave succeeds and shows notification
+
+##  Features
+
+- **Login Form** - Clean username/password input
+- **Real-time Compass** - Uses device magnetometer
+- **Actual GPS Location** - Uses your real location (not hardcoded)
+- **Directional Arrows** - Shows North, NE, East, SE, South, SW, West, NW
+- **Distance Display** - Shows approximate distance to friends in km
+- **Wave Notifications** - Success messages when waves are sent
+- **Logout Function** - Easy logout button
+
+##  Tech Stack
+
+- **React Native** with Expo SDK 54
+- **expo-location** for real GPS
+- **expo-sensors** for magnetometer/compass
+- **TypeScript** support
+- **Expo Router** for navigation
+
+##  Project Structure
+
+```
+hi-the-app/
+ app/
+    (tabs)/
+        index.tsx    # Main app component (326 lines)
+ assets/              # Images and fonts
+ components/          # Reusable components  
+ package.json         # Dependencies
+```
+
+##  Key Changes Made
+
+1. **Login Form** - Replaced account list with username/password form
+2. **Real Location** - Uses actual GPS coordinates instead of hardcoded locations
+3. **Better UI** - Improved styling and user experience
+4. **Location Status** - Shows current GPS coordinates
+5. **Logout Button** - Easy way to switch users
+
+##  Next Steps
+
+1. Test on physical devices (compass needs real hardware)
+2. Build and distribute APK to friends
+3. Test wave functionality between users
+4. Consider adding real-time location sharing between friends
+5. Add push notifications for incoming waves
