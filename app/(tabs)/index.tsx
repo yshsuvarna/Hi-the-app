@@ -1,7 +1,10 @@
-﻿import React, { useState, useEffect } from "react";
-import { View, Text, TextInput, Button, FlatList, StyleSheet, Alert, TouchableOpacity } from "react-native";
+﻿import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { useThemeColor } from '@/hooks/use-theme-color';
 import * as Location from "expo-location";
 import { Magnetometer } from "expo-sensors";
+import React, { useEffect, useState } from "react";
+import { Alert, Button, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
 
 // --- Hardcoded users (without locations) ---
 const ADMIN = { id: "0", username: "yash", password: "adminpass" };
@@ -23,15 +26,36 @@ export default function HomeScreen() {
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
   const [isLoading, setIsLoading] = useState(false);
 
+  // Theme colors - all hooks must be called at the top level
+  const backgroundColor = useThemeColor({}, 'background');
+  const textColor = useThemeColor({}, 'text');
+  const borderColor = useThemeColor({ light: '#ddd', dark: '#444' }, 'text');
+  const cardBackgroundColor = useThemeColor({ light: '#f5f5f5', dark: '#2a2a2a' }, 'background');
+  const notificationBackgroundColor = useThemeColor({ light: '#e8f5e8', dark: '#1a3d1a' }, 'background');
+  const placeholderTextColor = useThemeColor({ light: '#666', dark: '#999' }, 'text');
+
   // --- Compass subscription ---
   useEffect(() => {
-    Magnetometer.setUpdateInterval(1000);
-    const sub = Magnetometer.addListener((data) => {
-      let angle = Math.atan2(data.y, data.x) * (180 / Math.PI);
-      if (angle < 0) angle += 360;
-      setHeading(angle);
-    });
-    return () => sub && sub.remove();
+    // Check if we're on web platform
+    if (Platform.OS === 'web') {
+      // For web, we'll simulate a compass that changes direction periodically
+      // In a real app, you might want to use device orientation API or other web APIs
+      const interval = setInterval(() => {
+        // Simulate compass movement for demo purposes
+        setHeading(prev => (prev + 1) % 360);
+      }, 1000);
+      
+      return () => clearInterval(interval);
+    } else {
+      // Use real magnetometer on mobile devices
+      Magnetometer.setUpdateInterval(1000);
+      const sub = Magnetometer.addListener((data) => {
+        let angle = Math.atan2(data.y, data.x) * (180 / Math.PI);
+        if (angle < 0) angle += 360;
+        setHeading(angle);
+      });
+      return () => sub && sub.remove();
+    }
   }, []);
 
   // --- Location subscription ---
@@ -151,34 +175,36 @@ export default function HomeScreen() {
   // --- UI ---
   if (!currentUser) {
     return (
-      <View style={styles.container}>
-        <Text style={styles.title}>Hi The App</Text>
-        <Text style={styles.subtitle}>Login to start waving!</Text>
+      <ThemedView style={[styles.container, { backgroundColor }]}>
+        <ThemedText type="title" style={styles.title}>Hi The App</ThemedText>
+        <ThemedText type="subtitle" style={styles.subtitle}>Login to start waving!</ThemedText>
         
-        <View style={styles.formContainer}>
+        <ThemedView style={styles.formContainer}>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { borderColor, color: textColor }]}
             placeholder="Username"
+            placeholderTextColor={placeholderTextColor}
             value={loginForm.username}
             onChangeText={(text) => setLoginForm({ ...loginForm, username: text })}
             autoCapitalize="none"
           />
           <TextInput
-            style={styles.input}
+            style={[styles.input, { borderColor, color: textColor }]}
             placeholder="Password"
+            placeholderTextColor={placeholderTextColor}
             value={loginForm.password}
             onChangeText={(text) => setLoginForm({ ...loginForm, password: text })}
             secureTextEntry
           />
           <Button title="Login" onPress={handleLogin} />
-        </View>
+        </ThemedView>
 
-        <View style={styles.helpContainer}>
-          <Text style={styles.helpTitle}>Demo Accounts:</Text>
-          <Text style={styles.helpText}>Admin: yash / adminpass</Text>
-          <Text style={styles.helpText}>Friends: alice/pass1, bob/pass2, charlie/pass3, diana/pass4, eva/pass5</Text>
-        </View>
-      </View>
+        <ThemedView style={[styles.helpContainer, { backgroundColor: cardBackgroundColor }]}>
+          <ThemedText type="defaultSemiBold" style={styles.helpTitle}>Demo Accounts:</ThemedText>
+          <ThemedText style={styles.helpText}>Admin: yash / adminpass</ThemedText>
+          <ThemedText style={styles.helpText}>Friends: alice/pass1, bob/pass2, charlie/pass3, diana/pass4, eva/pass5</ThemedText>
+        </ThemedView>
+      </ThemedView>
     );
   }
 
@@ -186,41 +212,41 @@ export default function HomeScreen() {
   const friendsList = isAdmin ? FRIENDS : [ADMIN];
 
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Hi, {currentUser.username}!</Text>
+    <ThemedView style={[styles.container, { backgroundColor }]}>
+      <ThemedView style={styles.header}>
+        <ThemedText type="title" style={styles.title}>Hi, {currentUser.username}!</ThemedText>
         <TouchableOpacity style={styles.logoutButton} onPress={logout}>
-          <Text style={styles.logoutText}>Logout</Text>
+          <ThemedText style={styles.logoutText}>Logout</ThemedText>
         </TouchableOpacity>
-      </View>
+      </ThemedView>
 
-      <View style={styles.statusContainer}>
-        <Text style={styles.statusText}>Heading: {heading.toFixed(0)}</Text>
-        <Text style={styles.statusText}>
+      <ThemedView style={[styles.statusContainer, { backgroundColor: cardBackgroundColor }]}>
+        <ThemedText style={styles.statusText}>Heading: {heading.toFixed(0)}</ThemedText>
+        <ThemedText style={styles.statusText}>
           Location: {location ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : "Loading..."}
-        </Text>
-      </View>
+        </ThemedText>
+      </ThemedView>
 
-      <Text style={styles.sectionTitle}>Friends</Text>
+      <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Friends</ThemedText>
       <FlatList
         data={friendsList}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
-          <View style={styles.friendItem}>
+          <ThemedView style={styles.friendItem}>
             <Button title={`Wave at ${item.username}`} onPress={() => waveAt(item)} />
-          </View>
+          </ThemedView>
         )}
       />
 
       {notifications.length > 0 && (
         <>
-          <Text style={styles.sectionTitle}>Notifications</Text>
+          <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Notifications</ThemedText>
           {notifications.map((n, i) => (
-            <Text key={i} style={styles.notification}>{n.msg}</Text>
+            <ThemedText key={i} style={[styles.notification, { backgroundColor: notificationBackgroundColor }]}>{n.msg}</ThemedText>
           ))}
         </>
       )}
-    </View>
+    </ThemedView>
   );
 }
 
@@ -233,14 +259,9 @@ const styles = StyleSheet.create({
     paddingTop: 60,
   },
   title: { 
-    fontSize: 24, 
-    fontWeight: "bold", 
     marginBottom: 10,
-    color: "#333",
   },
   subtitle: {
-    fontSize: 16,
-    color: "#666",
     marginBottom: 30,
   },
   formContainer: {
@@ -250,27 +271,22 @@ const styles = StyleSheet.create({
   },
   input: {
     borderWidth: 1,
-    borderColor: "#ddd",
     borderRadius: 8,
     padding: 12,
     marginBottom: 15,
     fontSize: 16,
   },
   helpContainer: {
-    backgroundColor: "#f5f5f5",
     padding: 15,
     borderRadius: 8,
     width: "100%",
     maxWidth: 300,
   },
   helpTitle: {
-    fontWeight: "bold",
     marginBottom: 8,
-    color: "#333",
   },
   helpText: {
     fontSize: 12,
-    color: "#666",
     marginBottom: 4,
   },
   header: {
@@ -291,7 +307,6 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
   },
   statusContainer: {
-    backgroundColor: "#f0f0f0",
     padding: 15,
     borderRadius: 8,
     width: "100%",
@@ -299,27 +314,22 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 14,
-    color: "#333",
     marginBottom: 5,
   },
   sectionTitle: {
     fontSize: 18,
-    fontWeight: "bold",
     marginTop: 20,
     marginBottom: 10,
     alignSelf: "flex-start",
-    color: "#333",
   },
   friendItem: {
     margin: 5,
     width: "100%",
   },
   notification: {
-    backgroundColor: "#e8f5e8",
     padding: 10,
     borderRadius: 5,
     marginBottom: 5,
     fontSize: 14,
-    color: "#333",
   },
 });
