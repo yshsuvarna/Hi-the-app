@@ -4,7 +4,8 @@ import { useThemeColor } from '@/hooks/use-theme-color';
 import * as Location from "expo-location";
 import { Magnetometer } from "expo-sensors";
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Button, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { Alert, Animated, Button, Dimensions, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { PanGestureHandler, State } from 'react-native-gesture-handler';
 import io, { Socket } from 'socket.io-client';
 
 // --- Type definitions ---
@@ -137,7 +138,7 @@ export default function HomeScreen() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [heading, setHeading] = useState<number>(0);
   const [location, setLocation] = useState<Location.LocationObjectCoords | null>(null);
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [latestNotification, setLatestNotification] = useState<Notification | null>(null);
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [selectedFriend, setSelectedFriend] = useState<User | null>(null);
@@ -147,6 +148,8 @@ export default function HomeScreen() {
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
+  const translateX = useRef(new Animated.Value(0)).current;
+  const screenWidth = Dimensions.get('window').width;
 
   // Theme colors - all hooks must be called at the top level
   const backgroundColor = useThemeColor({}, 'background');
@@ -211,17 +214,17 @@ export default function HomeScreen() {
       }));
     });
 
-    socketRef.current.on('waveSuccess', (data: { fromUserId: string, toUserId: string, message: string, distance: number }) => {
-      setNotifications(prev => [
-        ...prev,
-        {
-          id: Date.now().toString(),
-          msg: `${data.fromUserId === currentUser?.id ? 'You' : 'Someone'} ${data.message}`,
-          fromUserId: data.fromUserId,
-          toUserId: data.toUserId,
-          distance: data.distance
-        }
-      ]);
+    socketRef.current.on('waveSuccess', (data: { fromUserId: string, toUserId: string, fromUsername: string, message: string, distance: number }) => {
+      setLatestNotification({
+        id: Date.now().toString(),
+        msg: `${data.fromUserId === currentUser?.id ? 'You' : data.fromUsername} ${data.message}`,
+        fromUserId: data.fromUserId,
+        toUserId: data.toUserId,
+        distance: data.distance
+      });
+      
+      // Reset animation position
+      translateX.setValue(0);
     });
 
     socketRef.current.on('waveDirectionError', (data: { targetBearing: number, currentHeading: number, message: string }) => {
@@ -433,7 +436,7 @@ export default function HomeScreen() {
     }
     
     setCurrentUser(null);
-    setNotifications([]);
+    setLatestNotification(null);
     setSelectedFriend(null);
     setFriendLocations({});
     setOnlineUsers([]);
@@ -465,7 +468,7 @@ export default function HomeScreen() {
           toUserId: notif.toUserId,
           distance: notif.distance
         }));
-        setNotifications(formattedNotifications);
+        setLatestNotification(formattedNotifications[0] || null);
       }
     } catch (error) {
       console.error('Load notifications error:', error);
@@ -601,6 +604,36 @@ export default function HomeScreen() {
   const isAdmin = currentUser.id === ADMIN.id;
   const friendsList = isAdmin ? FRIENDS : [ADMIN];
 
+  // Handle swipe gesture
+  const onGestureEvent = Animated.event(
+    [{ nativeEvent: { translationX: translateX } }],
+    { useNativeDriver: true }
+  );
+
+  const onHandlerStateChange = (event: any) => {
+    if (event.nativeEvent.state === State.END) {
+      const { translationX, velocityX } = event.nativeEvent;
+      
+      // If swiped more than 100px or with high velocity, dismiss notification
+      if (translationX > 100 || velocityX > 500) {
+        Animated.timing(translateX, {
+          toValue: screenWidth,
+          duration: 200,
+          useNativeDriver: true,
+        }).start(() => {
+          setLatestNotification(null);
+          translateX.setValue(0);
+        });
+      } else {
+        // Snap back to original position
+        Animated.spring(translateX, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+      }
+    }
+  };
+
   return (
     <ThemedView style={[styles.container, { backgroundColor }]}>
       <ThemedView style={styles.header}>
@@ -677,15 +710,38 @@ export default function HomeScreen() {
         }}
       />
 
-      {notifications.length > 0 && (
-        <>
-          <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Notifications</ThemedText>
-          {notifications.slice(-5).map((n, i) => (
-            <ThemedText key={n.id || i} style={[styles.notification, { backgroundColor: notificationBackgroundColor }]}>
-              {n.msg}
+      {latestNotification && (
+        <PanGestureHandler
+          onGestureEvent={onGestureEvent}
+          onHandlerStateChange={onHandlerStateChange}
+        >
+          <Animated.View
+            style={[
+              styles.notificationContainer,
+              { backgroundColor: notificationBackgroundColor },
+              { transform: [{ translateX }] }
+            ]}
+          >
+            <ThemedText style={styles.notificationText}>
+              {latestNotification.msg}
             </ThemedText>
-          ))}
-        </>
+            <TouchableOpacity
+              style={styles.dismissButton}
+              onPress={() => {
+                Animated.timing(translateX, {
+                  toValue: screenWidth,
+                  duration: 200,
+                  useNativeDriver: true,
+                }).start(() => {
+                  setLatestNotification(null);
+                  translateX.setValue(0);
+                });
+              }}
+            >
+              <ThemedText style={styles.dismissButtonText}>×</ThemedText>
+            </TouchableOpacity>
+          </Animated.View>
+        </PanGestureHandler>
       )}
     </ThemedView>
   );
@@ -898,5 +954,37 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: "center",
     opacity: 0.8,
+  },
+  notificationContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 15,
+    margin: 10,
+    borderRadius: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+    elevation: 5,
+  },
+  notificationText: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  dismissButton: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(0,0,0,0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 10,
+  },
+  dismissButtonText: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#666',
   },
 });

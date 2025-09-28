@@ -141,6 +141,23 @@ export class Database {
     });
   }
 
+  async getUserById(userId: string): Promise<User | null> {
+    return new Promise((resolve, reject) => {
+      this.db.get(
+        'SELECT * FROM users WHERE id = ?',
+        [userId],
+        (err, row: any) => {
+          if (err) {
+            console.error('Database error in getUserById:', err);
+            reject(err);
+          } else {
+            resolve(row || null);
+          }
+        }
+      );
+    });
+  }
+
   // Location methods
   async updateUserLocation(userId: string, location: UserLocation): Promise<void> {
     return new Promise((resolve, reject) => {

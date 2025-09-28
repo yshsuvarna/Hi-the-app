@@ -280,10 +280,14 @@ io.on('connection', (socket) => {
         
         await db.saveWaveNotification(notification);
         
+        // Get the sender's username for the notification
+        const fromUser = await db.getUserById(fromUserId);
+        
         // Notify both users
         io.emit('waveSuccess', {
           fromUserId,
           toUserId,
+          fromUsername: fromUser?.username || 'Someone',
           message: notification.message,
           distance
         });
