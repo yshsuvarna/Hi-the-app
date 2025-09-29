@@ -1,5 +1,6 @@
 ﻿import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { TurnDirectionPopup } from '@/components/TurnDirectionPopup';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import {
   clearStoredUserData,
@@ -18,7 +19,7 @@ import * as Haptics from 'expo-haptics';
 import * as Location from "expo-location";
 import * as Notifications from 'expo-notifications';
 import { Magnetometer } from "expo-sensors";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Animated, AppState, AppStateStatus, Dimensions, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
 import { PanGestureHandler, State } from 'react-native-gesture-handler';
 import { io, Socket } from 'socket.io-client';
@@ -163,6 +164,136 @@ const loadUsersFromServer = async (): Promise<User[]> => {
   }
 };
 
+// Single Incoming Notification Component
+interface SingleIncomingNotificationProps {
+  notification: Notification;
+  onComplete: (id: string) => void;
+  onDismiss: (id: string) => void;
+}
+
+function SingleIncomingNotification({ notification, onComplete, onDismiss }: SingleIncomingNotificationProps) {
+  const translateY = useRef(new Animated.Value(100)).current;
+  const translateX = useRef(new Animated.Value(0)).current; // For swipe gestures
+  const autoSlideX = useRef(new Animated.Value(0)).current; // For auto-slide-out
+  const opacity = useRef(new Animated.Value(0)).current;
+  const scale = useRef(new Animated.Value(0.8)).current;
+  const screenWidth = Dimensions.get('window').width;
+  const screenHeight = Dimensions.get('window').height;
+
+  useEffect(() => {
+    // Position notification in the lower 10% of the screen
+    const lower10Percent = screenHeight * 0.1; // 10% of screen height
+    const targetY = -lower10Percent; // Move up by 10% of screen height
+    
+    // Start animation immediately
+    Animated.parallel([
+      Animated.timing(translateY, {
+        toValue: targetY, // Position in lower 10% of screen
+        duration: 800,
+        useNativeDriver: true,
+      }),
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 300,
+        useNativeDriver: true,
+      }),
+      Animated.spring(scale, {
+        toValue: 1,
+        tension: 100,
+        friction: 8,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    // Auto-remove after 3 seconds with slide out animation
+    const timer = setTimeout(() => {
+      Animated.timing(autoSlideX, {
+        toValue: screenWidth, // Slide out to the right
+        duration: 300,
+        useNativeDriver: true,
+      }).start(() => {
+        onComplete(notification.id!);
+      });
+    }, 3000); // Show for 3 seconds
+
+    return () => clearTimeout(timer);
+  }, [notification.id, onComplete, translateY, translateX, autoSlideX, opacity, scale, screenWidth, screenHeight]);
+
+  const handleDismiss = () => {
+    onDismiss(notification.id!);
+  };
+
+  // Handle swipe gesture for dismissing
+  const onGestureEvent = Animated.event(
+    [{ nativeEvent: { translationX: translateX } }],
+    { useNativeDriver: true }
+  );
+
+  const onHandlerStateChange = useCallback((event: any) => {
+    if (event.nativeEvent.state === State.END) {
+      const { translationX, velocityX } = event.nativeEvent;
+      
+      if (translationX > 100 || velocityX > 500) {
+        // Swipe right to dismiss
+        Animated.timing(translateX, {
+          toValue: screenWidth,
+          duration: 200,
+          useNativeDriver: true,
+        }).start(() => {
+          onDismiss(notification.id!);
+        });
+      } else if (translationX < -100 || velocityX < -500) {
+        // Swipe left to dismiss
+        Animated.timing(translateX, {
+          toValue: -screenWidth,
+          duration: 200,
+          useNativeDriver: true,
+        }).start(() => {
+          onDismiss(notification.id!);
+        });
+      } else {
+        // Return to original position
+        Animated.spring(translateX, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+      }
+    }
+  }, [translateX, screenWidth, notification.id, onDismiss]);
+
+  return (
+    <PanGestureHandler
+      onGestureEvent={onGestureEvent}
+      onHandlerStateChange={onHandlerStateChange}
+    >
+      <Animated.View
+        style={[
+          styles.singleIncomingNotificationContainer,
+          {
+            transform: [
+              { translateY },
+              { translateX: Animated.add(translateX, autoSlideX) }, // Combine swipe and auto-slide
+              { scale }
+            ],
+            opacity,
+            zIndex: 1000, // Single notification always on top
+          }
+        ]}
+      >
+        <ThemedText style={styles.risingIncomingNotificationText}>
+          {notification.msg}
+        </ThemedText>
+        <TouchableOpacity
+          style={styles.risingNotificationDismissButton}
+          onPress={handleDismiss}
+        >
+          <ThemedText style={styles.risingNotificationDismissText}>×</ThemedText>
+        </TouchableOpacity>
+      </Animated.View>
+    </PanGestureHandler>
+  );
+}
+
 // Mini Compass Component
 function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: MiniCompassProps) {
   const borderColor = useThemeColor({ light: '#ddd', dark: '#444' }, 'text');
@@ -281,7 +412,7 @@ export default function HomeScreen() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [heading, setHeading] = useState<number>(0);
   const [location, setLocation] = useState<Location.LocationObjectCoords | null>(null);
-  const [latestNotification, setLatestNotification] = useState<Notification | null>(null);
+  const [incomingNotification, setIncomingNotification] = useState<Notification | null>(null);
   const [successNotification, setSuccessNotification] = useState<Notification | null>(null);
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -296,18 +427,34 @@ export default function HomeScreen() {
   const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
   const [backgroundLocationEnabled, setBackgroundLocationEnabled] = useState<boolean>(false);
   const [trackingStatus, setTrackingStatus] = useState<any>(null);
+  const [showTurnDirection, setShowTurnDirection] = useState<boolean>(false);
+  const [turnDirectionData, setTurnDirectionData] = useState<{
+    direction: 'left' | 'right' | 'straight';
+    angle: number;
+    distance: number;
+    friendName: string;
+  } | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
   const translateX = useRef(new Animated.Value(0)).current;
   const successTranslateX = useRef(new Animated.Value(0)).current;
   const screenWidth = Dimensions.get('window').width;
 
+  // Handler for removing completed incoming notification
+  const handleIncomingNotificationComplete = (id: string) => {
+    setIncomingNotification(null);
+  };
+
+  // Handler for dismissing incoming notification
+  const handleIncomingNotificationDismiss = (id: string) => {
+    setIncomingNotification(null);
+  };
+
   // Theme colors
   const backgroundColor = useThemeColor({}, 'background');
   const textColor = useThemeColor({}, 'text');
   const borderColor = useThemeColor({ light: '#ddd', dark: '#444' }, 'text');
   const cardBackgroundColor = useThemeColor({ light: '#f5f5f5', dark: '#2a2a2a' }, 'background');
-  const notificationBackgroundColor = useThemeColor({ light: '#e8f5e8', dark: '#1a3d1a' }, 'background');
   const placeholderTextColor = useThemeColor({ light: '#666', dark: '#999' }, 'text');
   const accentColor = useThemeColor({ light: '#007AFF', dark: '#0A84FF' }, 'tint');
 
@@ -385,7 +532,7 @@ export default function HomeScreen() {
 
     // Handle wave sent successfully (sender only)
     socketRef.current.on('waveSent', (data: { fromUserId: string, toUserId: string, fromUsername: string, toUsername: string, message: string, distance: number }) => {
-      // Show success notification (in-app only, no push notification)
+      // Show success notification (white notification)
       setSuccessNotification({
         id: Date.now().toString(),
         msg: ` Hi sent successfully to ${data.toUsername}!`,
@@ -396,6 +543,12 @@ export default function HomeScreen() {
       
       // Reset success animation position
       successTranslateX.setValue(0);
+      
+      // Auto-dismiss success notification after 3 seconds
+      setTimeout(() => {
+        setSuccessNotification(null);
+        successTranslateX.setValue(0);
+      }, 3000);
       
       // Haptic feedback for sender
       if (Platform.OS !== 'web') {
@@ -411,17 +564,21 @@ export default function HomeScreen() {
 
     // Handle wave received (receiver only)
     socketRef.current.on('waveReceived', (data: { fromUserId: string, toUserId: string, fromUsername: string, message: string, distance: number }) => {
-      // Show incoming notification
-      setLatestNotification({
+      // Show single incoming notification (replace any existing one)
+      const newNotification: Notification = {
         id: Date.now().toString(),
         msg: `${data.fromUsername} ${data.message}`,
         fromUserId: data.fromUserId,
         toUserId: data.toUserId,
         distance: data.distance
-      });
+      };
       
-      // Reset animation position
-      translateX.setValue(0);
+      setIncomingNotification(newNotification);
+
+      setTimeout(() => {
+        setIncomingNotification(null);
+        successTranslateX.setValue(0);
+      }, 3000);
       
       // Send push notification for receiver
       if (Platform.OS !== 'web') {
@@ -458,7 +615,7 @@ export default function HomeScreen() {
         socketRef.current.disconnect();
       }
     };
-  }, []);
+  }, [translateX, successTranslateX]);
 
   // Join room when user logs in
   useEffect(() => {
@@ -773,7 +930,7 @@ export default function HomeScreen() {
     await clearStoredUserData();
     
     setCurrentUser(null);
-    setLatestNotification(null);
+    setIncomingNotification(null);
     setSuccessNotification(null);
     setSelectedFriend(null);
     setFriendLocations({});
@@ -810,14 +967,8 @@ export default function HomeScreen() {
       const data = await response.json();
       
       if (data.success) {
-        const formattedNotifications = data.notifications.map((notif: any) => ({
-          id: notif.id,
-          msg: `${notif.fromUsername} ${notif.message}`,
-          fromUserId: notif.fromUserId,
-          toUserId: notif.toUserId,
-          distance: notif.distance
-        }));
-        setLatestNotification(formattedNotifications[0] || null);
+        // No longer using latestNotification - using incomingNotifications queue instead
+        // Could potentially load historical notifications into the queue here if needed
       }
     } catch (error) {
       console.error('Load notifications error:', error);
@@ -890,33 +1041,29 @@ export default function HomeScreen() {
     return { distance: dist, bearing: brng };
   }
 
-  // Handle swipe gesture
-  const onGestureEvent = Animated.event(
-    [{ nativeEvent: { translationX: translateX } }],
-    { useNativeDriver: true }
-  );
+  function showTurnDirectionPopup(friend: User) {
+    const friendLocation = getFriendLocation(friend);
+    if (!friendLocation || !location) return;
 
-  const onHandlerStateChange = (event: any) => {
-    if (event.nativeEvent.state === State.END) {
-      const { translationX, velocityX } = event.nativeEvent;
-      
-      if (translationX > 100 || velocityX > 500) {
-        Animated.timing(translateX, {
-          toValue: screenWidth,
-          duration: 200,
-          useNativeDriver: true,
-        }).start(() => {
-          setLatestNotification(null);
-          translateX.setValue(0);
-        });
-      } else {
-        Animated.spring(translateX, {
-          toValue: 0,
-          useNativeDriver: true,
-        }).start();
-      }
+    const angleDiff = friendLocation.bearing - heading;
+    const turnAngle = Math.abs(angleDiff);
+    
+    let direction: 'left' | 'right' | 'straight';
+    if (turnAngle < 15) {
+      direction = 'straight';
+    } else {
+      direction = angleDiff > 0 ? 'right' : 'left';
     }
-  };
+
+    setTurnDirectionData({
+      direction,
+      angle: turnAngle,
+      distance: friendLocation.distance,
+      friendName: friend.username
+    });
+    setShowTurnDirection(true);
+  }
+
 
   // Handle swipe gesture for success notification
   const onSuccessGestureEvent = Animated.event(
@@ -924,7 +1071,7 @@ export default function HomeScreen() {
     { useNativeDriver: true }
   );
 
-  const onSuccessHandlerStateChange = (event: any) => {
+  const onSuccessHandlerStateChange = useCallback((event: any) => {
     if (event.nativeEvent.state === State.END) {
       const { translationX, velocityX } = event.nativeEvent;
       
@@ -944,7 +1091,7 @@ export default function HomeScreen() {
         }).start();
       }
     }
-  };
+  }, [successTranslateX, screenWidth]);
 
   // Get friends list based on current user's role
   const getFriendsList = (): User[] => {
@@ -1109,6 +1256,7 @@ export default function HomeScreen() {
         />
       )}
 
+      {/* White Success Notification */}
       {successNotification && (
         <PanGestureHandler
           onGestureEvent={onSuccessGestureEvent}
@@ -1140,6 +1288,32 @@ export default function HomeScreen() {
             </TouchableOpacity>
           </Animated.View>
         </PanGestureHandler>
+      )}
+
+      {/* Single Incoming Notification */}
+      {incomingNotification && (
+        <SingleIncomingNotification
+          key={incomingNotification.id}
+          notification={incomingNotification}
+          onComplete={handleIncomingNotificationComplete}
+          onDismiss={handleIncomingNotificationDismiss}
+        />
+      )}
+
+      {/* Turn Direction Popup */}
+      {turnDirectionData && (
+        <TurnDirectionPopup
+          visible={showTurnDirection}
+          direction={turnDirectionData.direction}
+          angle={turnDirectionData.angle}
+          distance={turnDirectionData.distance}
+          friendName={turnDirectionData.friendName}
+          onClose={() => setShowTurnDirection(false)}
+          onDismiss={() => {
+            setShowTurnDirection(false);
+            setTurnDirectionData(null);
+          }}
+        />
       )}
 
       <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Friends</ThemedText>
@@ -1198,45 +1372,24 @@ export default function HomeScreen() {
                     {selectedFriend?.id === item.id ? 'Hide' : 'Show'} Compass
                   </ThemedText>
                 </TouchableOpacity>
+                <TouchableOpacity 
+                  style={[styles.directionButton, { borderColor }]}
+                  onPress={() => {
+                    recordUserActivity();
+                    showTurnDirectionPopup(item);
+                  }}
+                  disabled={!friendLocation}
+                >
+                  <ThemedText style={[styles.directionButtonText, { color: textColor }]}>
+                    Direction
+                  </ThemedText>
+                </TouchableOpacity>
               </ThemedView>
             </ThemedView>
           );
         }}
       />
 
-      {latestNotification && (
-        <PanGestureHandler
-          onGestureEvent={onGestureEvent}
-          onHandlerStateChange={onHandlerStateChange}
-        >
-          <Animated.View
-            style={[
-              styles.notificationContainer,
-              { backgroundColor: notificationBackgroundColor },
-              { transform: [{ translateX }] }
-            ]}
-          >
-            <ThemedText style={styles.notificationText}>
-              {latestNotification.msg}
-            </ThemedText>
-            <TouchableOpacity
-              style={styles.dismissButton}
-              onPress={() => {
-                Animated.timing(translateX, {
-                  toValue: screenWidth,
-                  duration: 200,
-                  useNativeDriver: true,
-                }).start(() => {
-                  setLatestNotification(null);
-                  translateX.setValue(0);
-                });
-              }}
-            >
-              <ThemedText style={styles.dismissButtonText}></ThemedText>
-            </TouchableOpacity>
-          </Animated.View>
-        </PanGestureHandler>
-      )}
     </ThemedView>
   );
 }
@@ -1448,6 +1601,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   compassButtonText: {
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  directionButton: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  directionButtonText: {
     fontSize: 12,
     fontWeight: "500",
   },
@@ -1669,5 +1832,42 @@ const styles = StyleSheet.create({
     marginTop: 8,
     borderRadius: 8,
     alignItems: 'center',
+  },
+  singleIncomingNotificationContainer: {
+    position: 'absolute',
+    bottom: 100,
+    left: 20,
+    right: 20,
+    backgroundColor: '#2E7D32', // Darker green color
+    padding: 15,
+    borderRadius: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+    elevation: 5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  risingIncomingNotificationText: {
+    color: 'white',
+    fontSize: 16,
+    fontWeight: '600',
+    flex: 1,
+  },
+  risingNotificationDismissButton: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 10,
+  },
+  risingNotificationDismissText: {
+    color: 'white',
+    fontSize: 20,
+    fontWeight: 'bold',
   },
 });
