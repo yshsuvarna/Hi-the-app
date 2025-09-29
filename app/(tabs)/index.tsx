@@ -1,6 +1,7 @@
 ﻿import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useThemeColor } from '@/hooks/use-theme-color';
+import * as Haptics from 'expo-haptics';
 import * as Location from "expo-location";
 import { Magnetometer } from "expo-sensors";
 import React, { useEffect, useRef, useState } from "react";
@@ -235,6 +236,18 @@ export default function HomeScreen() {
       
       // Reset animation position
       translateX.setValue(0);
+      
+      // Unique haptic notification pattern for wave
+      if (Platform.OS !== 'web') {
+        // Create a wave-like haptic pattern: light impact, pause, medium impact, pause, light impact
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        setTimeout(() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          setTimeout(() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          }, 150);
+        }, 100);
+      }
     });
 
     socketRef.current.on('waveDirectionError', (data: { targetBearing: number, currentHeading: number, message: string }) => {
