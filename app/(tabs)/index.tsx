@@ -167,6 +167,7 @@ export default function HomeScreen() {
   const cardBackgroundColor = useThemeColor({ light: '#f5f5f5', dark: '#2a2a2a' }, 'background');
   const notificationBackgroundColor = useThemeColor({ light: '#e8f5e8', dark: '#1a3d1a' }, 'background');
   const placeholderTextColor = useThemeColor({ light: '#666', dark: '#999' }, 'text');
+  const accentColor = useThemeColor({ light: '#007AFF', dark: '#0A84FF' }, 'tint');
 
   // --- Socket.io setup ---
   useEffect(() => {
@@ -594,11 +595,22 @@ export default function HomeScreen() {
             secureTextEntry
             editable={!isLoading}
           />
-          <Button 
-            title={isLoading ? "Logging in..." : "Login"} 
+          <TouchableOpacity 
+            style={[
+              styles.loginButton, 
+              { 
+                backgroundColor: isLoading || !isConnected ? '#ccc' : accentColor,
+                borderColor: accentColor 
+              }
+            ]}
             onPress={handleLogin} 
             disabled={isLoading || !isConnected}
-          />
+            activeOpacity={0.8}
+          >
+            <ThemedText style={[styles.loginButtonText, { color: 'white' }]}>
+              {isLoading ? "Logging in..." : "Login"}
+            </ThemedText>
+          </TouchableOpacity>
         </ThemedView>
 
         <ThemedView style={[styles.helpContainer, { backgroundColor: cardBackgroundColor }]}>
@@ -782,6 +794,21 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 15,
     fontSize: 16,
+  },
+  loginButton: {
+    backgroundColor: '#007AFF',
+    paddingVertical: 15,
+    paddingHorizontal: 20,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    marginTop: 10,
+  },
+  loginButtonText: {
+    color: 'white',
+    fontSize: 16,
+    fontWeight: '600',
   },
   helpContainer: {
     padding: 15,
