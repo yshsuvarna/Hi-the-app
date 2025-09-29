@@ -27,6 +27,7 @@ interface User {
   username: string;
   password?: string;
   isOnline?: boolean;
+  isAdmin?: boolean;
 }
 
 interface Notification {
@@ -72,17 +73,33 @@ const getServerUrl = () => {
 
 const SERVER_URL = getServerUrl();
 
-// --- Hardcoded users ---
-const ADMIN: User = { id: "0", username: "yash", password: "adminpass" };
-const FRIENDS: User[] = [
-  { id: "1", username: "alice", password: "pass1" },
-  { id: "2", username: "bob", password: "pass2" },
-  { id: "3", username: "charlie", password: "pass3" },
-  { id: "4", username: "diana", password: "pass4" },
-  { id: "5", username: "eva", password: "pass5" },
-];
+// Function to load users from backend
+const loadUsersFromServer = async (): Promise<User[]> => {
+  try {
+    console.log('Loading user configuration from server...');
+    const response = await fetch(`${SERVER_URL}/api/config/users`);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`);
+    }
 
-const USERS = [ADMIN, ...FRIENDS];
+    const data = await response.json();
+    
+    if (data.success && data.users) {
+      console.log(' User configuration loaded from server:', data.users.length, 'users');
+      return data.users.map((user: any) => ({
+        id: user.id,
+        username: user.username,
+        isAdmin: user.isAdmin
+      }));
+    } else {
+      throw new Error('Invalid response format from server');
+    }
+  } catch (error) {
+    console.error(' Error loading config from server:', error);
+    throw error;
+  }
+};
 
 // Mini Compass Component
 function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: MiniCompassProps) {
@@ -105,7 +122,7 @@ function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: 
         style={[styles.compassCloseButton, { backgroundColor: 'rgba(0,0,0,0.1)' }]}
         onPress={onClose}
       >
-        <ThemedText style={[styles.compassCloseButtonText, { color: textColor }]}>×</ThemedText>
+        <ThemedText style={[styles.compassCloseButtonText, { color: textColor }]}></ThemedText>
       </TouchableOpacity>
       
       <ThemedText style={[styles.compassTitle, { color: textColor }]}>
@@ -135,7 +152,7 @@ function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: 
       </ThemedView>
       
       <ThemedText style={[styles.compassInstruction, { color: textColor }]}>
-        Turn {angleDiff > 0 ? 'right' : 'left'} {Math.abs(angleDiff).toFixed(0)}° to face {friendName}
+        Turn {angleDiff > 0 ? 'right' : 'left'} {Math.abs(angleDiff).toFixed(0)} to face {friendName}
       </ThemedText>
     </ThemedView>
   );
@@ -155,6 +172,8 @@ export default function HomeScreen() {
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
+  const [users, setUsers] = useState<User[]>([]);
+  const [configLoaded, setConfigLoaded] = useState<boolean>(false);
 
   const socketRef = useRef<Socket | null>(null);
   const translateX = useRef(new Animated.Value(0)).current;
@@ -170,6 +189,25 @@ export default function HomeScreen() {
   const placeholderTextColor = useThemeColor({ light: '#666', dark: '#999' }, 'text');
   const accentColor = useThemeColor({ light: '#007AFF', dark: '#0A84FF' }, 'tint');
 
+  // Load configuration from server
+  useEffect(() => {
+    const loadConfig = async () => {
+      try {
+        const userList = await loadUsersFromServer();
+        setUsers(userList);
+        setConfigLoaded(true);
+        console.log(' Configuration loaded:', userList.length, 'users');
+      } catch (error) {
+        console.error(' Error loading configuration:', error);
+        setConfigLoaded(true); // Still set to true to show fallback UI
+        // Show error to user that server is unavailable
+        setConnectionError('Unable to load user configuration from server');
+      }
+    };
+
+    loadConfig();
+  }, []);
+
   // --- Socket.io setup ---
   useEffect(() => {
     console.log('Attempting to connect to server:', SERVER_URL);
@@ -184,31 +222,31 @@ export default function HomeScreen() {
     });
 
     socketRef.current.on('connect', () => {
-      console.log('✅ Connected to server successfully');
+      console.log(' Connected to server successfully');
       setIsConnected(true);
       setConnectionError(null);
     });
 
     socketRef.current.on('disconnect', (reason) => {
-      console.log('❌ Disconnected from server:', reason);
+      console.log(' Disconnected from server:', reason);
       setIsConnected(false);
       setConnectionError(`Disconnected: ${reason}`);
     });
 
     socketRef.current.on('connect_error', (error) => {
-      console.error('❌ Connection error:', error);
+      console.error(' Connection error:', error);
       setIsConnected(false);
       setConnectionError(`Connection failed: ${error.message}`);
     });
 
     socketRef.current.on('reconnect', (attemptNumber) => {
-      console.log('🔄 Reconnected to server after', attemptNumber, 'attempts');
+      console.log(' Reconnected to server after', attemptNumber, 'attempts');
       setIsConnected(true);
       setConnectionError(null);
     });
 
     socketRef.current.on('reconnect_error', (error) => {
-      console.error('🔄 Reconnection failed:', error);
+      console.error(' Reconnection failed:', error);
       setConnectionError(`Reconnection failed: ${error.message}`);
     });
 
@@ -228,7 +266,7 @@ export default function HomeScreen() {
         // Current user is the sender - show success notification
         setSuccessNotification({
           id: Date.now().toString(),
-          msg: `✅ Hi sent successfully to ${data.fromUsername}!`,
+          msg: ` Hi sent successfully to ${data.fromUsername}!`,
           fromUserId: data.fromUserId,
           toUserId: data.toUserId,
           distance: data.distance
@@ -241,7 +279,7 @@ export default function HomeScreen() {
         if (Platform.OS !== 'web') {
           console.log('Sending success notification to sender');
           sendPushNotification(
-            `✅ Hi sent successfully!`,
+            ` Hi sent successfully!`,
             `Your hi reached ${data.fromUsername} from ${data.distance.toFixed(1)} km away`,
             'success'
           );
@@ -263,7 +301,7 @@ export default function HomeScreen() {
         if (Platform.OS !== 'web') {
           console.log('Sending push notification for hi from:', data.fromUsername);
           sendPushNotification(
-            `👋 Hi from ${data.fromUsername}!`,
+            ` Hi from ${data.fromUsername}!`,
             `${data.fromUsername} said hi to you from ${data.distance.toFixed(1)} km away`,
             'incoming'
           );
@@ -660,7 +698,43 @@ export default function HomeScreen() {
     }
   };
 
+  // Get friends list based on current user's role
+  const getFriendsList = (): User[] => {
+    if (!currentUser || !configLoaded) return [];
+    
+    const isAdmin = currentUser.isAdmin;
+    if (isAdmin) {
+      // Admin sees all regular users
+      return users.filter(user => !user.isAdmin);
+    } else {
+      // Regular users see only admin users
+      return users.filter(user => user.isAdmin);
+    }
+  };
+
+  // Update the status display to show appropriate information based on user role
+  const getOnlineStatusText = () => {
+    if (!currentUser) return "Not logged in";
+    
+    if (currentUser.isAdmin) {
+      return `Online Users: ${onlineUsers.length}`;
+    } else {
+      // For regular users, show if admin is online
+      const adminOnline = onlineUsers.some(user => user.isAdmin);
+      return `Admin Status: ${adminOnline ? 'Online' : 'Offline'}`;
+    }
+  };
+
   // --- UI ---
+  if (!configLoaded) {
+    return (
+      <ThemedView style={[styles.container, { backgroundColor }]}>
+        <ThemedText type="title" style={styles.title}>Hi The App</ThemedText>
+        <ThemedText type="subtitle" style={styles.subtitle}>Loading configuration...</ThemedText>
+      </ThemedView>
+    );
+  }
+
   if (!currentUser) {
     return (
       <ThemedView style={[styles.container, { backgroundColor }]}>
@@ -724,8 +798,8 @@ export default function HomeScreen() {
     );
   }
 
-  const isAdmin = currentUser.id === ADMIN.id;
-  const friendsList = isAdmin ? FRIENDS : [ADMIN];
+  const isAdmin = currentUser.isAdmin;
+  const friendsList = getFriendsList();
 
   return (
     <ThemedView style={[styles.container, { backgroundColor }]}>
@@ -745,11 +819,14 @@ export default function HomeScreen() {
             {connectionError}
           </ThemedText>
         )}
-        <ThemedText style={styles.statusText}>Heading: {heading.toFixed(0)}°</ThemedText>
+        <ThemedText style={styles.statusText}>Heading: {heading.toFixed(0)}</ThemedText>
         <ThemedText style={styles.statusText}>
           Location: {location ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : "Loading..."}
         </ThemedText>
-        <ThemedText style={styles.statusText}>Online Users: {onlineUsers.length}</ThemedText>
+        <ThemedText style={styles.statusText}>{getOnlineStatusText()}</ThemedText>
+        <ThemedText style={[styles.statusText, { color: isAdmin ? '#007AFF' : '#666' }]}>
+          Role: {isAdmin ? 'Admin' : 'User'}
+        </ThemedText>
       </ThemedView>
 
       {/* Mini Compass */}
@@ -790,7 +867,7 @@ export default function HomeScreen() {
                 });
               }}
             >
-              <ThemedText style={styles.dismissButtonText}>×</ThemedText>
+              <ThemedText style={styles.dismissButtonText}></ThemedText>
             </TouchableOpacity>
           </Animated.View>
         </PanGestureHandler>
@@ -809,10 +886,15 @@ export default function HomeScreen() {
                 <ThemedView style={styles.friendNameContainer}>
                   <ThemedText style={[styles.friendName, { color: textColor }]}>{item.username}</ThemedText>
                   <ThemedView style={[styles.onlineIndicator, { backgroundColor: isOnline ? 'green' : 'gray' }]} />
+                  {item.isAdmin && (
+                    <ThemedView style={[styles.adminBadge, { backgroundColor: '#007AFF' }]}>
+                      <ThemedText style={[styles.adminBadgeText, { color: 'white' }]}>ADMIN</ThemedText>
+                    </ThemedView>
+                  )}
                 </ThemedView>
                 {friendLocation && (
                   <ThemedText style={[styles.friendDistance, { color: textColor }]}>
-                    {friendLocation.distance.toFixed(1)} km • {directionArrow(friendLocation.bearing)}
+                    {friendLocation.distance.toFixed(1)} km  {directionArrow(friendLocation.bearing)}
                   </ThemedText>
                 )}
               </ThemedView>
@@ -865,7 +947,7 @@ export default function HomeScreen() {
                 });
               }}
             >
-              <ThemedText style={styles.dismissButtonText}>×</ThemedText>
+              <ThemedText style={styles.dismissButtonText}></ThemedText>
             </TouchableOpacity>
           </Animated.View>
         </PanGestureHandler>
@@ -1054,6 +1136,16 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
+  },
+  adminBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginLeft: 8,
+  },
+  adminBadgeText: {
+    fontSize: 10,
+    fontWeight: 'bold',
   },
   friendDistance: {
     fontSize: 12,

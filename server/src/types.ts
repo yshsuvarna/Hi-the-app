@@ -1,9 +1,10 @@
-export interface User {
+﻿export interface User {
   id: string;
   username: string;
   password: string;
   isOnline: boolean;
   lastSeen: Date;
+  isAdmin: boolean;
 }
 
 export interface UserLocation {

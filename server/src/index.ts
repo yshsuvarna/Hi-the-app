@@ -1,96 +1,91 @@
-import cors from 'cors';
-import dotenv from 'dotenv';
+﻿import cors from 'cors';
 import express from 'express';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
+import { ConfigLoader } from './config-loader';
 import { Database } from './database';
-import { LocationUpdate, WaveNotification } from './types';
-import { bearing, distanceKm, generateId } from './utils';
-
-dotenv.config();
+import { LocationUpdate, User, WaveNotification } from './types';
 
 const app = express();
 const server = createServer(app);
-
-// Enhanced CORS configuration for web support
-const allowedOrigins = [
-  "http://localhost:19006", 
-  "http://127.0.0.1:19006", 
-  "http://localhost:3000", 
-  "http://127.0.0.1:3000", 
-  "http://192.168.1.6:19006",
-  "http://localhost:8081",
-  "http://127.0.0.1:8081"
-];
-
 const io = new Server(server, {
   cors: {
-    origin: allowedOrigins.concat("*"),
-    methods: ["GET", "POST"],
-    credentials: true
-  },
-  transports: ['websocket', 'polling'],
-  allowEIO3: true
+    origin: "*",
+    methods: ["GET", "POST"]
+  }
 });
 
-const PORT = parseInt(process.env.PORT || '3001', 10);
-const DB_PATH = process.env.DB_PATH || './database.sqlite';
-
-// Initialize database
-const db = new Database(DB_PATH);
-
-// Enhanced middleware with better CORS
-app.use(cors({
-  origin: (origin, callback) => {
-    // Allow requests with no origin (like mobile apps or curl requests)
-    if (!origin) return callback(null, true);
-    
-    if (allowedOrigins.indexOf(origin) !== -1 || origin.includes('localhost') || origin.includes('127.0.0.1')) {
-      return callback(null, true);
-    }
-    
-    // For development, allow all origins
-    if (process.env.NODE_ENV !== 'production') {
-      return callback(null, true);
-    }
-    
-    callback(new Error('Not allowed by CORS'));
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-}));
-
+// Middleware
+app.use(cors());
 app.use(express.json());
 
-// Add request logging middleware
-app.use((req, res, next) => {
-  console.log(`${new Date().toISOString()} - ${req.method} ${req.path} - Origin: ${req.get('Origin') || 'none'}`);
-  next();
+// Initialize database
+const db = new Database('./database.sqlite');
+
+// Store connected users with their admin status
+const connectedUsers = new Map<string, { userId: string, isAdmin: boolean }>();
+
+// Utility functions
+function generateId(): string {
+  return Date.now().toString() + Math.random().toString(36).substr(2, 9);
+}
+
+function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function bearing(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const y = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180);
+  const x =
+    Math.cos((lat1 * Math.PI) / 180) * Math.sin((lat2 * Math.PI) / 180) -
+    Math.sin((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.cos(dLon);
+  let brng = (Math.atan2(y, x) * 180) / Math.PI;
+  return (brng + 360) % 360;
+}
+
+// API Routes
+app.get('/health', (req, res) => {
+  res.json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
-// Store connected users
-const connectedUsers = new Map<string, string>(); // socketId -> userId
-
-// Health check endpoint
-app.get('/api/health', (req, res) => {
-  res.json({ 
-    success: true, 
-    message: 'Server is running',
-    timestamp: new Date().toISOString(),
-    connectedUsers: connectedUsers.size
-  });
+// Configuration endpoint - serves user configuration to clients
+app.get('/api/config/users', (req, res) => {
+  try {
+    const users = ConfigLoader.getUsers();
+    res.json({ 
+      success: true, 
+      users: users.map(user => ({
+        id: user.id,
+        username: user.username,
+        isAdmin: user.isAdmin
+        // Note: We don't send passwords to the client for security
+      }))
+    });
+  } catch (error) {
+    console.error('Get config error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
 });
 
-// Routes with enhanced error handling
 app.post('/api/auth/login', async (req, res) => {
   try {
-    console.log('Login attempt:', { username: req.body.username, origin: req.get('Origin') });
-    
     const { username, password } = req.body;
     
     if (!username || !password) {
-      console.log('Login failed: Missing credentials');
       return res.status(400).json({
         success: false,
         message: 'Username and password are required'
@@ -100,20 +95,18 @@ app.post('/api/auth/login', async (req, res) => {
     const user = await db.getUser(username, password);
     
     if (user) {
+      // Update user online status
       await db.updateUserOnlineStatus(user.id, true);
-      console.log('Login successful:', { userId: user.id, username: user.username });
       
       res.json({
         success: true,
         user: {
           id: user.id,
           username: user.username,
-          isOnline: true
-        },
-        token: generateId() // Simple token for demo
+          isAdmin: user.isAdmin
+        }
       });
     } else {
-      console.log('Login failed: Invalid credentials for username:', username);
       res.status(401).json({
         success: false,
         message: 'Invalid username or password'
@@ -134,7 +127,6 @@ app.post('/api/auth/logout', async (req, res) => {
     
     if (userId) {
       await db.updateUserOnlineStatus(userId, false);
-      console.log('User logged out:', userId);
     }
     
     res.json({ success: true });
@@ -147,10 +139,40 @@ app.post('/api/auth/logout', async (req, res) => {
   }
 });
 
+// Modified API endpoint to filter online users based on requesting user's role
 app.get('/api/users/online', async (req, res) => {
   try {
-    const users = await db.getOnlineUsers();
-    res.json({ success: true, users });
+    const { userId } = req.query;
+    
+    if (!userId) {
+      return res.status(400).json({
+        success: false,
+        message: 'userId parameter is required'
+      });
+    }
+
+    // Get the requesting user's admin status
+    const requestingUser = await db.getUserById(userId as string);
+    if (!requestingUser) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
+    }
+
+    const allOnlineUsers = await db.getOnlineUsers();
+    
+    // Filter users based on admin status
+    let visibleUsers: User[];
+    if (requestingUser.isAdmin) {
+      // Admin can see all online users
+      visibleUsers = allOnlineUsers;
+    } else {
+      // Regular users can only see admin users
+      visibleUsers = allOnlineUsers.filter(user => user.isAdmin);
+    }
+
+    res.json({ success: true, users: visibleUsers });
   } catch (error) {
     console.error('Get online users error:', error);
     res.status(500).json({
@@ -162,7 +184,7 @@ app.get('/api/users/online', async (req, res) => {
 
 app.get('/api/locations', async (req, res) => {
   try {
-    const locations = await db.getAllUserLocations();
+    const locations = await db.getUserLocations();
     res.json({ success: true, locations });
   } catch (error) {
     console.error('Get locations error:', error);
@@ -176,7 +198,7 @@ app.get('/api/locations', async (req, res) => {
 app.get('/api/notifications/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
-    const notifications = await db.getRecentNotifications(userId);
+    const notifications = await db.getUserNotifications(userId);
     res.json({ success: true, notifications });
   } catch (error) {
     console.error('Get notifications error:', error);
@@ -189,21 +211,44 @@ app.get('/api/notifications/:userId', async (req, res) => {
 
 // Socket.io connection handling with enhanced logging
 io.on('connection', (socket) => {
-  console.log('✅ User connected:', socket.id, 'from:', socket.handshake.address, 'origin:', socket.handshake.headers.origin);
+  console.log(` New client connected: ${socket.id}`);
 
   // Handle user joining
   socket.on('join', async (userId: string) => {
     try {
-      connectedUsers.set(socket.id, userId);
+      // Get user info to determine admin status
+      const user = await db.getUserById(userId);
+      if (!user) {
+        socket.emit('error', { message: 'User not found' });
+        return;
+      }
+
+      // Store the connection with admin status
+      connectedUsers.set(socket.id, { userId, isAdmin: user.isAdmin });
+      
+      // Update user online status
       await db.updateUserOnlineStatus(userId, true);
       
-      // Notify all clients about online users update
-      const onlineUsers = await db.getOnlineUsers();
-      io.emit('onlineUsersUpdate', onlineUsers);
+      // Notify all clients about online users update with filtered data
+      const allOnlineUsers = await db.getOnlineUsers();
       
-      console.log(`✅ User ${userId} joined via socket ${socket.id}`);
+      // Send filtered online users to each connected client based on their role
+      connectedUsers.forEach((userInfo, socketId) => {
+        let visibleUsers: User[];
+        if (userInfo.isAdmin) {
+          // Admin can see all online users
+          visibleUsers = allOnlineUsers;
+        } else {
+          // Regular users can only see admin users
+          visibleUsers = allOnlineUsers.filter(user => user.isAdmin);
+        }
+        
+        io.to(socketId).emit('onlineUsersUpdate', visibleUsers);
+      });
+      
+      console.log(` User ${userId} (${user.isAdmin ? 'admin' : 'regular'}) joined via socket ${socket.id}`);
     } catch (error) {
-      console.error('❌ Join error:', error);
+      console.error(' Join error:', error);
     }
   });
 
@@ -213,14 +258,12 @@ io.on('connection', (socket) => {
       const { userId, location } = data;
       
       await db.updateUserLocation(userId, {
-        userId,
         latitude: location.latitude,
         longitude: location.longitude,
         altitude: location.altitude,
         accuracy: location.accuracy,
         heading: location.heading,
-        speed: location.speed,
-        timestamp: new Date()
+        speed: location.speed
       });
 
       // Broadcast location update to all connected clients
@@ -230,7 +273,7 @@ io.on('connection', (socket) => {
       });
       
     } catch (error) {
-      console.error('❌ Location update error:', error);
+      console.error(' Location update error:', error);
     }
   });
 
@@ -239,9 +282,10 @@ io.on('connection', (socket) => {
     try {
       const { fromUserId, toUserId, heading } = data;
       
-      // Get both users' locations
-      const fromLocation = await db.getUserLocation(fromUserId);
-      const toLocation = await db.getUserLocation(toUserId);
+      // Get all user locations
+      const allLocations = await db.getUserLocations();
+      const fromLocation = allLocations[fromUserId];
+      const toLocation = allLocations[toUserId];
       
       if (!fromLocation || !toLocation) {
         socket.emit('waveError', { message: 'Location not available for one or both users' });
@@ -280,12 +324,13 @@ io.on('connection', (socket) => {
         
         await db.saveWaveNotification(notification);
         
-        // Get the sender's username for the notification
-        const fromUser = await db.getUserById(fromUserId);
+        // Get all users to find the sender's username
+        const allUsers = await db.getAllUsers();
+        const fromUser = allUsers.find(user => user.id === fromUserId);
         
         // Find the receiver's socket and send notification only to them
         const receiverSocket = Array.from(connectedUsers.entries())
-          .find(([socketId, userId]) => userId === toUserId)?.[0];
+          .find(([socketId, userInfo]) => userInfo.userId === toUserId)?.[0];
         
         if (receiverSocket) {
           io.to(receiverSocket).emit('waveSuccess', {
@@ -298,64 +343,87 @@ io.on('connection', (socket) => {
         }
         
         // Send a different event to the sender to confirm their wave was successful
-        socket.emit('waveSent', {
+        socket.emit('waveSuccess', {
+          fromUserId,
           toUserId,
-          message: `You waved at ${fromUser?.username || 'someone'}!`
+          fromUsername: fromUser?.username || 'Someone',
+          message: notification.message,
+          distance
         });
         
+        console.log(` Wave successful from ${fromUser?.username || fromUserId} to ${toUserId}`);
       } else {
         // Wave failed - wrong direction
+        const direction = heading < targetBearing ? 'right' : 'left';
+        const degrees = Math.min(normalizedDiff, 360 - normalizedDiff);
+        
         socket.emit('waveDirectionError', {
           targetBearing,
           currentHeading: heading,
-          message: `Turn towards your friend! Target bearing: ${targetBearing.toFixed(0)}°`
+          message: `Turn ${direction} ${degrees.toFixed(0)} degrees to face your friend`
         });
+        
+        console.log(` Wave failed - wrong direction from ${fromUserId} to ${toUserId}`);
       }
-      
     } catch (error) {
-      console.error('❌ Wave error:', error);
-      socket.emit('waveError', { message: 'Failed to process wave' });
+      console.error(' Wave error:', error);
+      socket.emit('waveError', { message: 'An error occurred while processing your wave' });
     }
   });
 
   // Handle disconnection
-  socket.on('disconnect', async (reason) => {
+  socket.on('disconnect', async () => {
     try {
-      const userId = connectedUsers.get(socket.id);
-      if (userId) {
-        await db.updateUserOnlineStatus(userId, false);
+      const userInfo = connectedUsers.get(socket.id);
+      if (userInfo) {
+        // Update user offline status
+        await db.updateUserOnlineStatus(userInfo.userId, false);
+        
+        // Remove from connected users
         connectedUsers.delete(socket.id);
         
-        // Notify all clients about online users update
-        const onlineUsers = await db.getOnlineUsers();
-        io.emit('onlineUsersUpdate', onlineUsers);
+        // Notify all clients about online users update with filtered data
+        const allOnlineUsers = await db.getOnlineUsers();
         
-        console.log(`❌ User ${userId} disconnected from socket ${socket.id}:`, reason);
+        // Send filtered online users to each connected client based on their role
+        connectedUsers.forEach((userInfo, socketId) => {
+          let visibleUsers: User[];
+          if (userInfo.isAdmin) {
+            // Admin can see all online users
+            visibleUsers = allOnlineUsers;
+          } else {
+            // Regular users can only see admin users
+            visibleUsers = allOnlineUsers.filter(user => user.isAdmin);
+          }
+          
+          io.to(socketId).emit('onlineUsersUpdate', visibleUsers);
+        });
+        
+        console.log(` User ${userInfo.userId} disconnected from socket ${socket.id}`);
       }
     } catch (error) {
-      console.error('❌ Disconnect error:', error);
+      console.error(' Disconnect error:', error);
     }
   });
 });
 
-// Start server - bind to all network interfaces (0.0.0.0)
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 Server running on port ${PORT}`);
-  console.log(`📡 Socket.io server ready for connections`);
-  console.log(`🌐 Server accessible at:`);
-  console.log(`   - http://localhost:${PORT}`);
-  console.log(`   - http://127.0.0.1:${PORT}`);
-  console.log(`   - http://192.168.1.6:${PORT}`);
-  console.log(`🌐 CORS enabled for: ${allowedOrigins.join(', ')}, and development origins`);
-  console.log(`📊 Database: ${DB_PATH}`);
+// Start server
+const PORT = process.env.PORT || 3001;
+server.listen(PORT, () => {
+  console.log(` Server running on port ${PORT}`);
+  console.log(` Health check: http://localhost:${PORT}/health`);
+  console.log(`  Config endpoint: http://localhost:${PORT}/api/config/users`);
 });
 
 // Graceful shutdown
-process.on('SIGINT', () => {
-  console.log('Shutting down server...');
-  db.close();
-  server.close(() => {
-    console.log('Server closed');
-    process.exit(0);
-  });
+process.on('SIGINT', async () => {
+  console.log(' Shutting down server...');
+  await db.close();
+  process.exit(0);
+});
+
+process.on('SIGTERM', async () => {
+  console.log(' Shutting down server...');
+  await db.close();
+  process.exit(0);
 });

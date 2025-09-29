@@ -1,0 +1,46 @@
+{
+  "users": [
+    {
+      "id": "0",
+      "username": "yash",
+      "password": "adminpass",
+      "isAdmin": true
+    },
+    {
+      "id": "1",
+      "username": "alice",
+      "password": "pass1",
+      "isAdmin": false
+    },
+    {
+      "id": "2",
+      "username": "bob",
+      "password": "pass2",
+      "isAdmin": false
+    },
+    {
+      "id": "3",
+      "username": "charlie",
+      "password": "pass3",
+      "isAdmin": false
+    },
+    {
+      "id": "4",
+      "username": "diana",
+      "password": "pass4",
+      "isAdmin": false
+    },
+    {
+      "id": "5",
+      "username": "eva",
+      "password": "pass5",
+      "isAdmin": false
+    },
+    {
+      "id": "6",
+      "username": "fern",
+      "password": "pass6",
+      "isAdmin": false
+    }
+  ]
+}

@@ -1,0 +1,342 @@
+﻿import express from 'express';
+import { createServer } from 'http';
+import { Server } from 'socket.io';
+import cors from 'cors';
+import { Database } from './database';
+import { User, UserLocation, WaveNotification, LocationUpdate } from './types';
+
+const app = express();
+const server = createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"]
+  }
+});
+
+// Middleware
+app.use(cors());
+app.use(express.json());
+
+// Initialize database
+const db = new Database('./database.sqlite');
+
+// Store connected users
+const connectedUsers = new Map<string, string>();
+
+// Utility functions
+function generateId(): string {
+  return Date.now().toString() + Math.random().toString(36).substr(2, 9);
+}
+
+function distanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function bearing(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const y = Math.sin(dLon) * Math.cos((lat2 * Math.PI) / 180);
+  const x =
+    Math.cos((lat1 * Math.PI) / 180) * Math.sin((lat2 * Math.PI) / 180) -
+    Math.sin((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.cos(dLon);
+  let brng = (Math.atan2(y, x) * 180) / Math.PI;
+  return (brng + 360) % 360;
+}
+
+// API Routes
+app.get('/health', (req, res) => {
+  res.json({ status: 'OK', timestamp: new Date().toISOString() });
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { username, password } = req.body;
+    
+    if (!username || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Username and password are required'
+      });
+    }
+
+    const user = await db.getUser(username, password);
+    
+    if (user) {
+      // Update user online status
+      await db.updateUserOnlineStatus(user.id, true);
+      
+      res.json({
+        success: true,
+        user: {
+          id: user.id,
+          username: user.username,
+          isAdmin: user.isAdmin
+        }
+      });
+    } else {
+      res.status(401).json({
+        success: false,
+        message: 'Invalid username or password'
+      });
+    }
+  } catch (error) {
+    console.error('Login error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const { userId } = req.body;
+    
+    if (userId) {
+      await db.updateUserOnlineStatus(userId, false);
+    }
+    
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Logout error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+});
+
+app.get('/api/users/online', async (req, res) => {
+  try {
+    const onlineUsers = await db.getOnlineUsers();
+    res.json({ success: true, users: onlineUsers });
+  } catch (error) {
+    console.error('Get online users error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+});
+
+app.get('/api/locations', async (req, res) => {
+  try {
+    const locations = await db.getUserLocations();
+    res.json({ success: true, locations });
+  } catch (error) {
+    console.error('Get locations error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+});
+
+app.get('/api/notifications/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const notifications = await db.getUserNotifications(userId);
+    res.json({ success: true, notifications });
+  } catch (error) {
+    console.error('Get notifications error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+});
+
+// Socket.io connection handling with enhanced logging
+io.on('connection', (socket) => {
+  console.log(` New client connected: ${socket.id}`);
+
+  // Handle user joining
+  socket.on('join', async (userId: string) => {
+    try {
+      // Store the connection
+      connectedUsers.set(socket.id, userId);
+      
+      // Update user online status
+      await db.updateUserOnlineStatus(userId, true);
+      
+      // Notify all clients about online users update
+      const onlineUsers = await db.getOnlineUsers();
+      io.emit('onlineUsersUpdate', onlineUsers);
+      
+      console.log(` User ${userId} joined via socket ${socket.id}`);
+    } catch (error) {
+      console.error(' Join error:', error);
+    }
+  });
+
+  // Handle location updates
+  socket.on('locationUpdate', async (data: LocationUpdate) => {
+    try {
+      const { userId, location } = data;
+      
+      await db.updateUserLocation(userId, {
+        latitude: location.latitude,
+        longitude: location.longitude,
+        altitude: location.altitude,
+        accuracy: location.accuracy,
+        heading: location.heading,
+        speed: location.speed
+      });
+
+      // Broadcast location update to all connected clients
+      socket.broadcast.emit('userLocationUpdate', {
+        userId,
+        location
+      });
+      
+    } catch (error) {
+      console.error(' Location update error:', error);
+    }
+  });
+
+  // Handle wave requests
+  socket.on('wave', async (data: { fromUserId: string, toUserId: string, heading: number }) => {
+    try {
+      const { fromUserId, toUserId, heading } = data;
+      
+      // Get all user locations
+      const allLocations = await db.getUserLocations();
+      const fromLocation = allLocations[fromUserId];
+      const toLocation = allLocations[toUserId];
+      
+      if (!fromLocation || !toLocation) {
+        socket.emit('waveError', { message: 'Location not available for one or both users' });
+        return;
+      }
+
+      // Calculate distance and bearing
+      const distance = distanceKm(
+        fromLocation.latitude,
+        fromLocation.longitude,
+        toLocation.latitude,
+        toLocation.longitude
+      );
+      
+      const targetBearing = bearing(
+        fromLocation.latitude,
+        fromLocation.longitude,
+        toLocation.latitude,
+        toLocation.longitude
+      );
+
+      // Check if user is facing the right direction (within 20 degrees)
+      const angleDiff = Math.abs(heading - targetBearing);
+      const normalizedDiff = Math.min(angleDiff, 360 - angleDiff);
+      
+      if (normalizedDiff < 20) {
+        // Wave successful - save notification
+        const notification: WaveNotification = {
+          id: generateId(),
+          fromUserId,
+          toUserId,
+          message: `waved at you from ${distance.toFixed(1)} km away!`,
+          distance,
+          timestamp: new Date()
+        };
+        
+        await db.saveWaveNotification(notification);
+        
+        // Get all users to find the sender's username
+        const allUsers = await db.getAllUsers();
+        const fromUser = allUsers.find(user => user.id === fromUserId);
+        
+        // Find the receiver's socket and send notification only to them
+        const receiverSocket = Array.from(connectedUsers.entries())
+          .find(([socketId, userId]) => userId === toUserId)?.[0];
+        
+        if (receiverSocket) {
+          io.to(receiverSocket).emit('waveSuccess', {
+            fromUserId,
+            toUserId,
+            fromUsername: fromUser?.username || 'Someone',
+            message: notification.message,
+            distance
+          });
+        }
+        
+        // Send a different event to the sender to confirm their wave was successful
+        socket.emit('waveSuccess', {
+          fromUserId,
+          toUserId,
+          fromUsername: fromUser?.username || 'Someone',
+          message: notification.message,
+          distance
+        });
+        
+        console.log(` Wave successful from ${fromUser?.username || fromUserId} to ${toUserId}`);
+      } else {
+        // Wave failed - wrong direction
+        const direction = heading < targetBearing ? 'right' : 'left';
+        const degrees = Math.min(normalizedDiff, 360 - normalizedDiff);
+        
+        socket.emit('waveDirectionError', {
+          targetBearing,
+          currentHeading: heading,
+          message: `Turn ${direction} ${degrees.toFixed(0)} degrees to face your friend`
+        });
+        
+        console.log(` Wave failed - wrong direction from ${fromUserId} to ${toUserId}`);
+      }
+    } catch (error) {
+      console.error(' Wave error:', error);
+      socket.emit('waveError', { message: 'An error occurred while processing your wave' });
+    }
+  });
+
+  // Handle disconnection
+  socket.on('disconnect', async () => {
+    try {
+      const userId = connectedUsers.get(socket.id);
+      if (userId) {
+        // Update user offline status
+        await db.updateUserOnlineStatus(userId, false);
+        
+        // Remove from connected users
+        connectedUsers.delete(socket.id);
+        
+        // Notify all clients about online users update
+        const onlineUsers = await db.getOnlineUsers();
+        io.emit('onlineUsersUpdate', onlineUsers);
+        
+        console.log(` User ${userId} disconnected from socket ${socket.id}`);
+      }
+    } catch (error) {
+      console.error(' Disconnect error:', error);
+    }
+  });
+});
+
+// Start server
+const PORT = process.env.PORT || 3001;
+server.listen(PORT, () => {
+  console.log(` Server running on port ${PORT}`);
+  console.log(` Health check: http://localhost:${PORT}/health`);
+});
+
+// Graceful shutdown
+process.on('SIGINT', async () => {
+  console.log(' Shutting down server...');
+  await db.close();
+  process.exit(0);
+});
+
+process.on('SIGTERM', async () => {
+  console.log(' Shutting down server...');
+  await db.close();
+  process.exit(0);
+});

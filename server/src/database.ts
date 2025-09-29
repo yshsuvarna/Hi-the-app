@@ -1,4 +1,5 @@
-import sqlite3 from 'sqlite3';
+﻿import sqlite3 from 'sqlite3';
+import { ConfigLoader } from './config-loader';
 import { User, UserLocation, WaveNotification } from './types';
 
 export class Database {
@@ -10,7 +11,7 @@ export class Database {
       if (err) {
         console.error('Error opening database:', err);
       } else {
-        console.log('✅ Database connected successfully');
+        console.log(' Database connected successfully');
         // Enable WAL mode for better concurrent access
         this.db.run('PRAGMA journal_mode = WAL;');
         this.db.run('PRAGMA synchronous = NORMAL;');
@@ -22,16 +23,26 @@ export class Database {
   }
 
   private initializeTables(): void {
-    // Users table
+    // Users table with isAdmin column
     this.db.run(`
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY,
         username TEXT UNIQUE NOT NULL,
         password TEXT NOT NULL,
         isOnline BOOLEAN DEFAULT FALSE,
-        lastSeen DATETIME DEFAULT CURRENT_TIMESTAMP
+        lastSeen DATETIME DEFAULT CURRENT_TIMESTAMP,
+        isAdmin BOOLEAN DEFAULT FALSE
       )
     `);
+
+    // Add isAdmin column if it doesn't exist (for existing databases)
+    this.db.run(`
+      ALTER TABLE users ADD COLUMN isAdmin BOOLEAN DEFAULT FALSE
+    `, (err) => {
+      if (err && !err.message.includes('duplicate column name')) {
+        console.error('Error adding isAdmin column:', err);
+      }
+    });
 
     // User locations table
     this.db.run(`
@@ -63,27 +74,22 @@ export class Database {
       )
     `);
 
-    // Insert default users
-    this.insertDefaultUsers();
+    // Insert users from config
+    this.insertUsersFromConfig();
   }
 
-  private insertDefaultUsers(): void {
-    const defaultUsers = [
-      { id: "0", username: "yash", password: "adminpass" },
-      { id: "1", username: "alice", password: "pass1" },
-      { id: "2", username: "bob", password: "pass2" },
-      { id: "3", username: "charlie", password: "pass3" },
-      { id: "4", username: "diana", password: "pass4" },
-      { id: "5", username: "eva", password: "pass5" },
-    ];
+  private insertUsersFromConfig(): void {
+    const configUsers = ConfigLoader.getUsers();
 
-    defaultUsers.forEach(user => {
+    configUsers.forEach(user => {
       this.db.run(
-        'INSERT OR IGNORE INTO users (id, username, password) VALUES (?, ?, ?)',
-        [user.id, user.username, user.password],
+        'INSERT OR REPLACE INTO users (id, username, password, isAdmin) VALUES (?, ?, ?, ?)',
+        [user.id, user.username, user.password, user.isAdmin],
         (err) => {
-          if (err && !err.message.includes('UNIQUE constraint failed')) {
-            console.error('Error inserting default user:', err);
+          if (err) {
+            console.error('Error inserting user from config:', err);
+          } else {
+            console.log(` User ${user.username} (${user.isAdmin ? 'Admin' : 'User'}) loaded from config`);
           }
         }
       );
@@ -99,6 +105,23 @@ export class Database {
         (err, row: any) => {
           if (err) {
             console.error('Database error in getUser:', err);
+            reject(err);
+          } else {
+            resolve(row || null);
+          }
+        }
+      );
+    });
+  }
+
+  async getUserById(userId: string): Promise<User | null> {
+    return new Promise((resolve, reject) => {
+      this.db.get(
+        'SELECT * FROM users WHERE id = ?',
+        [userId],
+        (err, row: any) => {
+          if (err) {
+            console.error('Database error in getUserById:', err);
             reject(err);
           } else {
             resolve(row || null);
@@ -129,6 +152,7 @@ export class Database {
     return new Promise((resolve, reject) => {
       this.db.all(
         'SELECT * FROM users WHERE isOnline = TRUE',
+        [],
         (err, rows: any[]) => {
           if (err) {
             console.error('Database error in getOnlineUsers:', err);
@@ -141,17 +165,34 @@ export class Database {
     });
   }
 
-  async getUserById(userId: string): Promise<User | null> {
+  async getAllUsers(): Promise<User[]> {
     return new Promise((resolve, reject) => {
-      this.db.get(
-        'SELECT * FROM users WHERE id = ?',
-        [userId],
-        (err, row: any) => {
+      this.db.all(
+        'SELECT * FROM users',
+        [],
+        (err, rows: any[]) => {
           if (err) {
-            console.error('Database error in getUserById:', err);
+            console.error('Database error in getAllUsers:', err);
             reject(err);
           } else {
-            resolve(row || null);
+            resolve(rows || []);
+          }
+        }
+      );
+    });
+  }
+
+  async getAdminUsers(): Promise<User[]> {
+    return new Promise((resolve, reject) => {
+      this.db.all(
+        'SELECT * FROM users WHERE isAdmin = TRUE',
+        [],
+        (err, rows: any[]) => {
+          if (err) {
+            console.error('Database error in getAdminUsers:', err);
+            reject(err);
+          } else {
+            resolve(rows || []);
           }
         }
       );
@@ -159,20 +200,11 @@ export class Database {
   }
 
   // Location methods
-  async updateUserLocation(userId: string, location: UserLocation): Promise<void> {
+  async updateUserLocation(userId: string, location: Omit<UserLocation, 'userId' | 'timestamp'>): Promise<void> {
     return new Promise((resolve, reject) => {
       this.db.run(
-        `INSERT INTO user_locations (userId, latitude, longitude, altitude, accuracy, heading, speed)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          userId,
-          location.latitude,
-          location.longitude,
-          location.altitude,
-          location.accuracy,
-          location.heading,
-          location.speed
-        ],
+        'INSERT INTO user_locations (userId, latitude, longitude, altitude, accuracy, heading, speed) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [userId, location.latitude, location.longitude, location.altitude, location.accuracy, location.heading, location.speed],
         (err) => {
           if (err) {
             console.error('Database error in updateUserLocation:', err);
@@ -185,41 +217,26 @@ export class Database {
     });
   }
 
-  async getUserLocation(userId: string): Promise<UserLocation | null> {
-    return new Promise((resolve, reject) => {
-      this.db.get(
-        `SELECT * FROM user_locations WHERE userId = ? 
-         ORDER BY timestamp DESC LIMIT 1`,
-        [userId],
-        (err, row: any) => {
-          if (err) {
-            console.error('Database error in getUserLocation:', err);
-            reject(err);
-          } else {
-            resolve(row || null);
-          }
-        }
-      );
-    });
-  }
-
-  async getAllUserLocations(): Promise<Record<string, UserLocation>> {
+  async getUserLocations(): Promise<Record<string, Omit<UserLocation, 'userId' | 'timestamp'>>> {
     return new Promise((resolve, reject) => {
       this.db.all(
-        `SELECT ul.* FROM user_locations ul
-         INNER JOIN (
-           SELECT userId, MAX(timestamp) as max_timestamp
-           FROM user_locations
-           GROUP BY userId
-         ) latest ON ul.userId = latest.userId AND ul.timestamp = latest.max_timestamp`,
+        'SELECT userId, latitude, longitude, altitude, accuracy, heading, speed FROM user_locations WHERE userId IN (SELECT id FROM users WHERE isOnline = TRUE)',
+        [],
         (err, rows: any[]) => {
           if (err) {
-            console.error('Database error in getAllUserLocations:', err);
+            console.error('Database error in getUserLocations:', err);
             reject(err);
           } else {
-            const locations: Record<string, UserLocation> = {};
+            const locations: Record<string, Omit<UserLocation, 'userId' | 'timestamp'>> = {};
             rows.forEach(row => {
-              locations[row.userId] = row;
+              locations[row.userId] = {
+                latitude: row.latitude,
+                longitude: row.longitude,
+                altitude: row.altitude,
+                accuracy: row.accuracy,
+                heading: row.heading,
+                speed: row.speed,
+              };
             });
             resolve(locations);
           }
@@ -228,19 +245,12 @@ export class Database {
     });
   }
 
-  // Wave notification methods
-  async saveWaveNotification(notification: WaveNotification): Promise<void> {
+  // Notification methods
+  async saveWaveNotification(notification: Omit<WaveNotification, 'timestamp'>): Promise<void> {
     return new Promise((resolve, reject) => {
       this.db.run(
-        `INSERT INTO wave_notifications (id, fromUserId, toUserId, message, distance)
-         VALUES (?, ?, ?, ?, ?)`,
-        [
-          notification.id,
-          notification.fromUserId,
-          notification.toUserId,
-          notification.message,
-          notification.distance
-        ],
+        'INSERT INTO wave_notifications (id, fromUserId, toUserId, message, distance) VALUES (?, ?, ?, ?, ?)',
+        [notification.id, notification.fromUserId, notification.toUserId, notification.message, notification.distance],
         (err) => {
           if (err) {
             console.error('Database error in saveWaveNotification:', err);
@@ -253,18 +263,14 @@ export class Database {
     });
   }
 
-  async getRecentNotifications(userId: string, limit: number = 10): Promise<WaveNotification[]> {
+  async getUserNotifications(userId: string): Promise<WaveNotification[]> {
     return new Promise((resolve, reject) => {
       this.db.all(
-        `SELECT wn.*, u.username as fromUsername 
-         FROM wave_notifications wn
-         JOIN users u ON wn.fromUserId = u.id
-         WHERE wn.toUserId = ? OR wn.fromUserId = ?
-         ORDER BY wn.timestamp DESC LIMIT ?`,
-        [userId, userId, limit],
+        'SELECT wn.*, u.username as fromUsername FROM wave_notifications wn JOIN users u ON wn.fromUserId = u.id WHERE wn.toUserId = ? ORDER BY wn.timestamp DESC LIMIT 10',
+        [userId],
         (err, rows: any[]) => {
           if (err) {
-            console.error('Database error in getRecentNotifications:', err);
+            console.error('Database error in getUserNotifications:', err);
             reject(err);
           } else {
             resolve(rows || []);
@@ -274,13 +280,24 @@ export class Database {
     });
   }
 
-  close(): void {
-    this.db.close((err) => {
-      if (err) {
-        console.error('Error closing database:', err);
-      } else {
-        console.log('✅ Database connection closed');
-      }
+  // Utility methods
+  async close(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.db.close((err) => {
+        if (err) {
+          console.error('Error closing database:', err);
+          reject(err);
+        } else {
+          console.log(' Database connection closed');
+          resolve();
+        }
+      });
     });
+  }
+
+  // Method to reload users from config (useful for runtime updates)
+  async reloadUsersFromConfig(): Promise<void> {
+    console.log(' Reloading users from configuration...');
+    this.insertUsersFromConfig();
   }
 }
