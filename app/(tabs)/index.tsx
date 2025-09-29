@@ -613,11 +613,7 @@ export default function HomeScreen() {
           </TouchableOpacity>
         </ThemedView>
 
-        <ThemedView style={[styles.helpContainer, { backgroundColor: cardBackgroundColor }]}>
-          <ThemedText type="defaultSemiBold" style={styles.helpTitle}>Demo Accounts:</ThemedText>
-          <ThemedText style={styles.helpText}>Admin: yash / adminpass</ThemedText>
-          <ThemedText style={styles.helpText}>Friends: alice/pass1, bob/pass2, charlie/pass3, diana/pass4, eva/pass5</ThemedText>
-        </ThemedView>
+        {/* Removed demo passwords help container */}
       </ThemedView>
     );
   }
