@@ -1,6 +1,6 @@
-﻿import { ThemedText } from '@/components/themed-text';
+﻿import { CustomAlert } from '@/components/CustomAlert';
+import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { TurnDirectionPopup } from '@/components/TurnDirectionPopup';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import {
   clearStoredUserData,
@@ -427,13 +427,15 @@ export default function HomeScreen() {
   const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
   const [backgroundLocationEnabled, setBackgroundLocationEnabled] = useState<boolean>(false);
   const [trackingStatus, setTrackingStatus] = useState<any>(null);
-  const [showTurnDirection, setShowTurnDirection] = useState<boolean>(false);
-  const [turnDirectionData, setTurnDirectionData] = useState<{
-    direction: 'left' | 'right' | 'straight';
-    angle: number;
-    distance: number;
-    friendName: string;
-  } | null>(null);
+  const [customAlert, setCustomAlert] = useState<{
+    visible: boolean;
+    title: string;
+    message: string;
+  }>({
+    visible: false,
+    title: '',
+    message: '',
+  });
 
   const socketRef = useRef<Socket | null>(null);
   const translateX = useRef(new Animated.Value(0)).current;
@@ -603,11 +605,19 @@ export default function HomeScreen() {
     });
 
     socketRef.current.on('waveDirectionError', (data: { targetBearing: number, currentHeading: number, message: string }) => {
-      Alert.alert("Turn Direction", data.message);
+      setCustomAlert({
+        visible: true,
+        title: "Turn Direction",
+        message: data.message,
+      });
     });
 
     socketRef.current.on('waveError', (data: { message: string }) => {
-      Alert.alert("Wave Error", data.message);
+      setCustomAlert({
+        visible: true,
+        title: "Wave Error",
+        message: data.message,
+      });
     });
 
     return () => {
@@ -1041,28 +1051,6 @@ export default function HomeScreen() {
     return { distance: dist, bearing: brng };
   }
 
-  function showTurnDirectionPopup(friend: User) {
-    const friendLocation = getFriendLocation(friend);
-    if (!friendLocation || !location) return;
-
-    const angleDiff = friendLocation.bearing - heading;
-    const turnAngle = Math.abs(angleDiff);
-    
-    let direction: 'left' | 'right' | 'straight';
-    if (turnAngle < 15) {
-      direction = 'straight';
-    } else {
-      direction = angleDiff > 0 ? 'right' : 'left';
-    }
-
-    setTurnDirectionData({
-      direction,
-      angle: turnAngle,
-      distance: friendLocation.distance,
-      friendName: friend.username
-    });
-    setShowTurnDirection(true);
-  }
 
 
   // Handle swipe gesture for success notification
@@ -1300,21 +1288,14 @@ export default function HomeScreen() {
         />
       )}
 
-      {/* Turn Direction Popup */}
-      {turnDirectionData && (
-        <TurnDirectionPopup
-          visible={showTurnDirection}
-          direction={turnDirectionData.direction}
-          angle={turnDirectionData.angle}
-          distance={turnDirectionData.distance}
-          friendName={turnDirectionData.friendName}
-          onClose={() => setShowTurnDirection(false)}
-          onDismiss={() => {
-            setShowTurnDirection(false);
-            setTurnDirectionData(null);
-          }}
-        />
-      )}
+      {/* Custom Alert */}
+      <CustomAlert
+        visible={customAlert.visible}
+        title={customAlert.title}
+        message={customAlert.message}
+        onClose={() => setCustomAlert(prev => ({ ...prev, visible: false }))}
+      />
+
 
       <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Friends</ThemedText>
       <FlatList
@@ -1370,18 +1351,6 @@ export default function HomeScreen() {
                 >
                   <ThemedText style={[styles.compassButtonText, { color: textColor }]}>
                     {selectedFriend?.id === item.id ? 'Hide' : 'Show'} Compass
-                  </ThemedText>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={[styles.directionButton, { borderColor }]}
-                  onPress={() => {
-                    recordUserActivity();
-                    showTurnDirectionPopup(item);
-                  }}
-                  disabled={!friendLocation}
-                >
-                  <ThemedText style={[styles.directionButtonText, { color: textColor }]}>
-                    Direction
                   </ThemedText>
                 </TouchableOpacity>
               </ThemedView>
@@ -1601,16 +1570,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   compassButtonText: {
-    fontSize: 12,
-    fontWeight: "500",
-  },
-  directionButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  directionButtonText: {
     fontSize: 12,
     fontWeight: "500",
   },
