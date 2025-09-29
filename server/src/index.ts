@@ -209,6 +209,125 @@ app.get('/api/notifications/:userId', async (req, res) => {
   }
 });
 
+app.get('/api/users/nearby', async (req, res) => {
+  try {
+    const { userId, lat, lng, radius } = req.query;
+    
+    if (!userId || !lat || !lng) {
+      return res.status(400).json({
+        success: false,
+        message: 'userId, lat, and lng parameters are required'
+      });
+    }
+
+    const searchRadius = radius ? parseFloat(radius as string) : 1000; // Default 1km
+    const userLat = parseFloat(lat as string);
+    const userLng = parseFloat(lng as string);
+
+    // Get all user locations
+    const allLocations = await db.getUserLocations();
+    
+    // Convert Record to array and filter nearby users
+    const locationEntries = Object.entries(allLocations);
+    const nearbyUsers = locationEntries
+      .filter(([locationUserId, location]) => locationUserId !== userId)
+      .map(([locationUserId, location]) => {
+        const distance = calculateDistance(
+          userLat,
+          userLng,
+          location.latitude,
+          location.longitude
+        );
+        return {
+          userId: locationUserId,
+          ...location,
+          distance
+        };
+      })
+      .filter((locationWithDistance) => locationWithDistance.distance <= searchRadius)
+      .sort((a, b) => a.distance - b.distance);
+
+    // Get user details for nearby users
+    const nearbyUsersWithDetails = await Promise.all(
+      nearbyUsers.map(async (locationWithDistance) => {
+        const user = await db.getUserById(locationWithDistance.userId);
+        return {
+          id: user?.id,
+          username: user?.username,
+          isAdmin: user?.isAdmin,
+          location: {
+            latitude: locationWithDistance.latitude,
+            longitude: locationWithDistance.longitude,
+            altitude: locationWithDistance.altitude,
+            accuracy: locationWithDistance.accuracy,
+            heading: locationWithDistance.heading,
+            speed: locationWithDistance.speed,
+            timestamp: locationWithDistance.timestamp
+          },
+          distance: locationWithDistance.distance
+        };
+      })
+    );
+
+    res.json({ 
+      success: true, 
+      nearbyUsers: nearbyUsersWithDetails.filter((user) => user.id) // Remove any null users
+    });
+  } catch (error) {
+    console.error('Get nearby users error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+});
+
+app.post('/api/locations', async (req, res) => {
+  try {
+    const { userId, location } = req.body;
+    
+    if (!userId || !location) {
+      return res.status(400).json({
+        success: false,
+        message: 'userId and location are required'
+      });
+    }
+
+    await db.updateUserLocation(userId, {
+      latitude: location.latitude,
+      longitude: location.longitude,
+      altitude: location.altitude,
+      accuracy: location.accuracy,
+      heading: location.heading,
+      speed: location.speed
+    });
+
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Update location error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Internal server error'
+    });
+  }
+});
+
+// Helper function to calculate distance between two coordinates
+function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371e3; // Earth's radius in meters
+  const φ1 = lat1 * Math.PI/180;
+  const φ2 = lat2 * Math.PI/180;
+  const Δφ = (lat2-lat1) * Math.PI/180;
+  const Δλ = (lon2-lon1) * Math.PI/180;
+
+  const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) +
+          Math.cos(φ1) * Math.cos(φ2) *
+          Math.sin(Δλ/2) * Math.sin(Δλ/2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+
+  return R * c;
+}
+
 // Socket.io connection handling with enhanced logging
 io.on('connection', (socket) => {
   console.log(` New client connected: ${socket.id}`);

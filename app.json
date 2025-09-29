@@ -9,7 +9,13 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "This app needs location access to share your location with friends and receive notifications when they're nearby.",
+        "NSLocationWhenInUseUsageDescription": "This app needs location access to show your position on the compass and share with friends.",
+        "NSLocationAlwaysUsageDescription": "This app needs background location access to notify you when friends are nearby even when the app is closed.",
+        "UIBackgroundModes": ["location", "background-fetch", "background-processing"]
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -19,7 +25,16 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "WAKE_LOCK",
+        "RECEIVE_BOOT_COMPLETED"
+      ]
     },
     "web": {
       "output": "static",
@@ -37,6 +52,36 @@
           "dark": {
             "backgroundColor": "#000000"
           }
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow $(PRODUCT_NAME) to use your location to share with friends and receive nearby notifications.",
+          "locationAlwaysPermission": "Allow $(PRODUCT_NAME) to use your location in the background to notify you when friends are nearby.",
+          "locationWhenInUsePermission": "Allow $(PRODUCT_NAME) to use your location to show your position and share with friends.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isIosBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/icon.png",
+          "color": "#ffffff",
+          "defaultChannel": "default"
+        }
+      ],
+      [
+        "expo-background-fetch",
+        {
+          "backgroundFetchInterval": 15
+        }
+      ],
+      [
+        "expo-task-manager",
+        {
+          "backgroundModes": ["location", "background-fetch"]
         }
       ]
     ],

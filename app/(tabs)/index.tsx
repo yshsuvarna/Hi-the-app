@@ -1,14 +1,27 @@
 ﻿import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useThemeColor } from '@/hooks/use-theme-color';
+import {
+  clearStoredUserData,
+  getTrackingStatus,
+  handleAppBecameActive,
+  initializeAllTracking,
+  recordUserActivity,
+  startBackgroundFetch,
+  startBackgroundLocationTracking,
+  stopAllTracking,
+  stopBackgroundFetch,
+  stopBackgroundLocationTracking,
+  storeUserData
+} from '@/utils/backgroundTasks';
 import * as Haptics from 'expo-haptics';
 import * as Location from "expo-location";
 import * as Notifications from 'expo-notifications';
 import { Magnetometer } from "expo-sensors";
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Animated, Dimensions, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { Alert, Animated, AppState, AppStateStatus, Dimensions, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
 import { PanGestureHandler, State } from 'react-native-gesture-handler';
-import io, { Socket } from 'socket.io-client';
+import { io, Socket } from 'socket.io-client';
 
 // Configure notification behavior
 Notifications.setNotificationHandler({
@@ -72,6 +85,55 @@ const getServerUrl = () => {
 };
 
 const SERVER_URL = getServerUrl();
+
+// Helper function to initialize background location
+const initializeBackgroundLocation = async (
+  setBackgroundLocationEnabled: (enabled: boolean) => void,
+  appState: AppStateStatus
+) => {
+  try {
+    // Request background location permissions
+    const { status: foregroundStatus } = await Location.requestForegroundPermissionsAsync();
+    if (foregroundStatus !== 'granted') {
+      Alert.alert(
+        'Location Permission Required',
+        'This app needs location permission to notify you when friends are nearby, even when the app is closed.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Grant Permission', onPress: () => Location.requestForegroundPermissionsAsync() }
+        ]
+      );
+      return;
+    }
+
+    const { status: backgroundStatus } = await Location.requestBackgroundPermissionsAsync();
+    if (backgroundStatus === 'granted') {
+      setBackgroundLocationEnabled(true);
+      console.log('Background location permission granted');
+      
+      // Only start background tracking if app is active (foreground service can only start when app is active)
+      if (appState === 'active') {
+        console.log('App is active - starting background location tracking');
+        await startBackgroundLocationTracking();
+        await startBackgroundFetch();
+      } else {
+        console.log('App is not active - only starting background fetch, location tracking will start when app becomes active');
+        await startBackgroundFetch();
+      }
+    } else {
+      Alert.alert(
+        'Background Location Permission',
+        'To receive notifications when friends are nearby while the app is closed, please enable "Allow all the time" location permission in your device settings.',
+        [
+          { text: 'Maybe Later', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => Location.requestBackgroundPermissionsAsync() }
+        ]
+      );
+    }
+  } catch (error) {
+    console.error('Error initializing background location:', error);
+  }
+};
 
 // Function to load users from backend
 const loadUsersFromServer = async (): Promise<User[]> => {
@@ -171,9 +233,12 @@ export default function HomeScreen() {
   const [onlineUsers, setOnlineUsers] = useState<User[]>([]);
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
-  const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
+  const [, setExpoPushToken] = useState<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [configLoaded, setConfigLoaded] = useState<boolean>(false);
+  const [appState, setAppState] = useState<AppStateStatus>(AppState.currentState);
+  const [backgroundLocationEnabled, setBackgroundLocationEnabled] = useState<boolean>(false);
+  const [trackingStatus, setTrackingStatus] = useState<any>(null);
 
   const socketRef = useRef<Socket | null>(null);
   const translateX = useRef(new Animated.Value(0)).current;
@@ -377,7 +442,64 @@ export default function HomeScreen() {
     });
   };
 
-  // --- Location subscription ---
+  // App state change monitoring
+  useEffect(() => {
+    const handleAppStateChange = (nextAppState: AppStateStatus) => {
+      console.log('App state changed from', appState, 'to', nextAppState);
+      
+      if (appState === 'active' && nextAppState.match(/inactive|background/)) {
+        // App is going to background - only start background fetch, not location tracking
+        if (currentUser && backgroundLocationEnabled) {
+          console.log('App going to background - starting background fetch only');
+          // Don't start location tracking here as it will fail when app is in background
+          startBackgroundFetch().catch(error => {
+            console.error('Failed to start background fetch when going to background:', error);
+          });
+        }
+      } else if (appState.match(/inactive|background/) && nextAppState === 'active') {
+        // App is coming to foreground - now we can start background location tracking
+        if (currentUser && backgroundLocationEnabled) {
+          console.log('App coming to foreground - handling app became active');
+          handleAppBecameActive().catch(error => {
+            console.error('Failed to handle app becoming active:', error);
+          });
+        }
+      }
+      
+      setAppState(nextAppState);
+    };
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+    return () => subscription?.remove();
+  }, [appState, currentUser, backgroundLocationEnabled]);
+
+  // Initialize background location permissions and tracking systems
+  useEffect(() => {
+    if (currentUser && location) {
+      initializeBackgroundLocation(setBackgroundLocationEnabled, appState);
+      initializeAllTracking();
+    }
+  }, [currentUser, location, appState]);
+
+  // Update tracking status periodically
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const updateTrackingStatus = () => {
+      setTrackingStatus(getTrackingStatus());
+    };
+
+    // Update immediately
+    updateTrackingStatus();
+
+    // Update every 5 seconds
+    const interval = setInterval(updateTrackingStatus, 5000);
+
+    return () => clearInterval(interval);
+  }, [currentUser]);
+
+
+  // Enhanced location subscription with background support
   useEffect(() => {
     (async () => {
       try {
@@ -388,7 +510,7 @@ export default function HomeScreen() {
         } else {
           let { status } = await Location.requestForegroundPermissionsAsync();
           if (status !== "granted") {
-            Alert.alert("Permission Required", "Location permission is needed for the compass feature.");
+            Alert.alert("Permission Required", "Location permission is needed for the compass feature and to receive notifications when friends are nearby.");
             return;
           }
           let loc = await Location.getCurrentPositionAsync({});
@@ -411,32 +533,62 @@ export default function HomeScreen() {
           });
         }
         
-      } catch (error) {
+      } catch (err) {
+        console.error('Location error:', err);
         Alert.alert("Location Error", "Could not get your current location. Please enable location services.");
       }
     })();
   }, [currentUser, isConnected]);
 
-  // Send location updates periodically
+  // Enhanced location updates with background support
   useEffect(() => {
     if (!currentUser || !location || !socketRef.current || !isConnected) return;
 
-    const interval = setInterval(() => {
-      socketRef.current?.emit('locationUpdate', {
-        userId: currentUser.id,
-        location: {
-          latitude: location.latitude,
-          longitude: location.longitude,
-          altitude: location.altitude,
-          accuracy: location.accuracy,
-          heading: location.heading,
-          speed: location.speed,
+    const interval = setInterval(async () => {
+      try {
+        // Get fresh location data
+        let coords: Location.LocationObjectCoords;
+        
+        if (Platform.OS === 'web') {
+          coords = await getWebLocation();
+        } else {
+          const loc = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+          });
+          coords = loc.coords;
         }
-      });
+        
+        setLocation(coords);
+        
+        socketRef.current?.emit('locationUpdate', {
+          userId: currentUser.id,
+          location: {
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            altitude: coords.altitude,
+            accuracy: coords.accuracy,
+            heading: coords.heading,
+            speed: coords.speed,
+          }
+        });
+      } catch (error) {
+        console.error('Error updating location:', error);
+      }
     }, 5000);
 
     return () => clearInterval(interval);
   }, [currentUser, location, isConnected]);
+
+  // Cleanup background tasks when user logs out
+  useEffect(() => {
+    if (!currentUser) {
+      stopBackgroundLocationTracking();
+      stopBackgroundFetch();
+      stopAllTracking();
+      setBackgroundLocationEnabled(false);
+      setTrackingStatus(null);
+    }
+  }, [currentUser]);
 
   // --- Compass subscription ---
   useEffect(() => {
@@ -488,6 +640,8 @@ export default function HomeScreen() {
       return;
     }
 
+    // Record user activity on login
+    recordUserActivity();
     setIsLoading(true);
     
     try {
@@ -511,8 +665,25 @@ export default function HomeScreen() {
       console.log('Login response data:', data);
 
       if (data.success && data.user) {
-        setCurrentUser(data.user);
+        const user: User = {
+          id: data.user.id,
+          username: data.user.username,
+          isAdmin: data.user.isAdmin === 1,
+        };
+        setCurrentUser(user);
         setLoginForm({ username: "", password: "" });
+        
+        // Store user data in AsyncStorage for background tasks
+        await storeUserData({
+          userId: data.user.id,
+          username: data.user.username,
+          isAdmin: data.user.isAdmin === 1
+        });
+        
+        // Initialize background location after successful login
+        setTimeout(() => {
+          initializeBackgroundLocation(setBackgroundLocationEnabled, appState);
+        }, 1000);
         loadFriendLocations();
         loadNotifications(data.user.id);
       } else {
@@ -541,12 +712,26 @@ export default function HomeScreen() {
       }
     }
     
+    // Clear stored user data from AsyncStorage
+    await clearStoredUserData();
+    
     setCurrentUser(null);
     setLatestNotification(null);
     setSuccessNotification(null);
     setSelectedFriend(null);
     setFriendLocations({});
     setOnlineUsers([]);
+    
+    // Stop all background tracking
+    await stopAllTracking();
+    await stopBackgroundLocationTracking();
+    await stopBackgroundFetch();
+    
+    // Disconnect socket
+    if (socketRef.current) {
+      socketRef.current.disconnect();
+      socketRef.current = null;
+    }
   }
 
   async function loadFriendLocations() {
@@ -557,9 +742,9 @@ export default function HomeScreen() {
       if (data.success) {
         setFriendLocations(data.locations);
       }
-    } catch (error) {
-      console.error('Load locations error:', error);
-    }
+      } catch (err) {
+        console.error('Load locations error:', err);
+      }
   }
 
   async function loadNotifications(userId: string) {
@@ -627,6 +812,9 @@ export default function HomeScreen() {
       Alert.alert("Connection Error", "Not connected to server.");
       return;
     }
+
+    // Record user activity when they wave
+    recordUserActivity();
 
     socketRef.current.emit('wave', {
       fromUserId: currentUser.id,
@@ -806,6 +994,27 @@ export default function HomeScreen() {
 
   return (
     <ThemedView style={[styles.container, { backgroundColor }]}>
+      {/* Enhanced status indicators */}
+      {currentUser && (
+        <ThemedView style={[styles.statusBar, { backgroundColor: cardBackgroundColor }]}>
+          <ThemedText style={[styles.statusText, { color: textColor }]}>
+            Background notifications: {backgroundLocationEnabled ? '✅ Enabled' : '❌ Disabled'}
+          </ThemedText>
+          {trackingStatus && (
+            <>
+              <ThemedText style={[styles.statusText, { color: textColor }]}>
+                User activity: {trackingStatus.inactivity.isActive ? '🟢 Active' : '🔴 Inactive'}
+                {!trackingStatus.inactivity.isActive && ` (${Math.round(trackingStatus.inactivity.inactiveTime / (60 * 1000))}m)`}
+              </ThemedText>
+              <ThemedText style={[styles.statusText, { color: textColor }]}>
+                Device motion: {trackingStatus.orientation.isTracking ? 
+                  (trackingStatus.orientation.isMoving ? '🚶 Moving' : '⏸️ Still') : 
+                  '❌ Not tracking'}
+              </ThemedText>
+            </>
+          )}
+        </ThemedView>
+      )}
       <ThemedView style={styles.header}>
         <ThemedText type="title" style={styles.title}>Hi, {currentUser.username}!</ThemedText>
         <TouchableOpacity style={styles.logoutButton} onPress={logout}>
@@ -910,7 +1119,10 @@ export default function HomeScreen() {
                       opacity: (!friendLocation || !isConnected) ? 0.5 : 1
                     }
                   ]}
-                  onPress={() => waveAt(item)} 
+                  onPress={() => {
+                    recordUserActivity();
+                    waveAt(item);
+                  }} 
                   disabled={!friendLocation || !isConnected}
                 >
                   <ThemedText style={[styles.hiButtonText, { color: isOnline ? 'white' : '#666' }]}>
@@ -919,7 +1131,10 @@ export default function HomeScreen() {
                 </TouchableOpacity>
                 <TouchableOpacity 
                   style={[styles.compassButton, { borderColor }]}
-                  onPress={() => setSelectedFriend(selectedFriend?.id === item.id ? null : item)}
+                  onPress={() => {
+                    recordUserActivity();
+                    setSelectedFriend(selectedFriend?.id === item.id ? null : item);
+                  }}
                   disabled={!friendLocation}
                 >
                   <ThemedText style={[styles.compassButtonText, { color: textColor }]}>
@@ -1340,5 +1555,12 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: 'bold',
     color: '#666',
+  },
+  statusBar: {
+    padding: 8,
+    marginHorizontal: 16,
+    marginTop: 8,
+    borderRadius: 8,
+    alignItems: 'center',
   },
 });

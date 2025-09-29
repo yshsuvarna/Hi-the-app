@@ -217,17 +217,17 @@ export class Database {
     });
   }
 
-  async getUserLocations(): Promise<Record<string, Omit<UserLocation, 'userId' | 'timestamp'>>> {
+  async getUserLocations(): Promise<Record<string, Omit<UserLocation, 'userId'>>> {
     return new Promise((resolve, reject) => {
       this.db.all(
-        'SELECT userId, latitude, longitude, altitude, accuracy, heading, speed FROM user_locations WHERE userId IN (SELECT id FROM users WHERE isOnline = TRUE)',
+        'SELECT userId, latitude, longitude, altitude, accuracy, heading, speed, timestamp FROM user_locations WHERE userId IN (SELECT id FROM users WHERE isOnline = TRUE)',
         [],
         (err, rows: any[]) => {
           if (err) {
             console.error('Database error in getUserLocations:', err);
             reject(err);
           } else {
-            const locations: Record<string, Omit<UserLocation, 'userId' | 'timestamp'>> = {};
+            const locations: Record<string, Omit<UserLocation, 'userId'>> = {};
             rows.forEach(row => {
               locations[row.userId] = {
                 latitude: row.latitude,
@@ -236,6 +236,7 @@ export class Database {
                 accuracy: row.accuracy,
                 heading: row.heading,
                 speed: row.speed,
+                timestamp: new Date(row.timestamp),
               };
             });
             resolve(locations);
