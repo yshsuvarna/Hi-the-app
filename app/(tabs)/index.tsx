@@ -6,7 +6,7 @@ import * as Location from "expo-location";
 import * as Notifications from 'expo-notifications';
 import { Magnetometer } from "expo-sensors";
 import React, { useEffect, useRef, useState } from "react";
-import { Alert, Animated, Button, Dimensions, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { Alert, Animated, Dimensions, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
 import { PanGestureHandler, State } from 'react-native-gesture-handler';
 import io, { Socket } from 'socket.io-client';
 
@@ -261,54 +261,57 @@ export default function HomeScreen() {
       }));
     });
 
-    socketRef.current.on('waveSuccess', (data: { fromUserId: string, toUserId: string, fromUsername: string, message: string, distance: number }) => {
-      if (data.fromUserId === currentUser?.id) {
-        // Current user is the sender - show success notification
-        setSuccessNotification({
-          id: Date.now().toString(),
-          msg: ` Hi sent successfully to ${data.fromUsername}!`,
-          fromUserId: data.fromUserId,
-          toUserId: data.toUserId,
-          distance: data.distance
-        });
-        
-        // Reset success animation position
-        successTranslateX.setValue(0);
-        
-        // Send push notification for sender
-        if (Platform.OS !== 'web') {
-          console.log('Sending success notification to sender');
-          sendPushNotification(
-            ` Hi sent successfully!`,
-            `Your hi reached ${data.fromUsername} from ${data.distance.toFixed(1)} km away`,
-            'success'
-          );
-        }
-      } else {
-        // Current user is the receiver - show incoming notification
-        setLatestNotification({
-          id: Date.now().toString(),
-          msg: `${data.fromUsername} ${data.message}`,
-          fromUserId: data.fromUserId,
-          toUserId: data.toUserId,
-          distance: data.distance
-        });
-        
-        // Reset animation position
-        translateX.setValue(0);
-        
-        // Send push notification for receiver
-        if (Platform.OS !== 'web') {
-          console.log('Sending push notification for hi from:', data.fromUsername);
-          sendPushNotification(
-            ` Hi from ${data.fromUsername}!`,
-            `${data.fromUsername} said hi to you from ${data.distance.toFixed(1)} km away`,
-            'incoming'
-          );
-        }
+    // Handle wave sent successfully (sender only)
+    socketRef.current.on('waveSent', (data: { fromUserId: string, toUserId: string, fromUsername: string, toUsername: string, message: string, distance: number }) => {
+      // Show success notification (in-app only, no push notification)
+      setSuccessNotification({
+        id: Date.now().toString(),
+        msg: ` Hi sent successfully to ${data.toUsername}!`,
+        fromUserId: data.fromUserId,
+        toUserId: data.toUserId,
+        distance: data.distance
+      });
+      
+      // Reset success animation position
+      successTranslateX.setValue(0);
+      
+      // Haptic feedback for sender
+      if (Platform.OS !== 'web') {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        setTimeout(() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          setTimeout(() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          }, 150);
+        }, 100);
+      }
+    });
+
+    // Handle wave received (receiver only)
+    socketRef.current.on('waveReceived', (data: { fromUserId: string, toUserId: string, fromUsername: string, message: string, distance: number }) => {
+      // Show incoming notification
+      setLatestNotification({
+        id: Date.now().toString(),
+        msg: `${data.fromUsername} ${data.message}`,
+        fromUserId: data.fromUserId,
+        toUserId: data.toUserId,
+        distance: data.distance
+      });
+      
+      // Reset animation position
+      translateX.setValue(0);
+      
+      // Send push notification for receiver
+      if (Platform.OS !== 'web') {
+        console.log('Sending push notification for hi from:', data.fromUsername);
+        sendPushNotification(
+          ` Hi from ${data.fromUsername}!`,
+          `${data.fromUsername} said hi to you from ${data.distance.toFixed(1)} km away`,
+          'incoming'
+        );
       }
       
-      // Unique haptic notification pattern for wave
+      // Haptic feedback for receiver
       if (Platform.OS !== 'web') {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         setTimeout(() => {
@@ -900,6 +903,21 @@ export default function HomeScreen() {
               </ThemedView>
               <ThemedView style={styles.friendActions}>
                 <TouchableOpacity 
+                  style={[
+                    styles.hiButton, 
+                    { 
+                      backgroundColor: isOnline ? accentColor : '#ccc',
+                      opacity: (!friendLocation || !isConnected) ? 0.5 : 1
+                    }
+                  ]}
+                  onPress={() => waveAt(item)} 
+                  disabled={!friendLocation || !isConnected}
+                >
+                  <ThemedText style={[styles.hiButtonText, { color: isOnline ? 'white' : '#666' }]}>
+                    Hi!
+                  </ThemedText>
+                </TouchableOpacity>
+                <TouchableOpacity 
                   style={[styles.compassButton, { borderColor }]}
                   onPress={() => setSelectedFriend(selectedFriend?.id === item.id ? null : item)}
                   disabled={!friendLocation}
@@ -908,11 +926,6 @@ export default function HomeScreen() {
                     {selectedFriend?.id === item.id ? 'Hide' : 'Show'} Compass
                   </ThemedText>
                 </TouchableOpacity>
-                <Button 
-                  title="Hi!" 
-                  onPress={() => waveAt(item)} 
-                  disabled={!friendLocation || !isConnected}
-                />
               </ThemedView>
             </ThemedView>
           );
@@ -1165,6 +1178,18 @@ const styles = StyleSheet.create({
   compassButtonText: {
     fontSize: 12,
     fontWeight: "500",
+  },
+  hiButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minWidth: 50,
+  },
+  hiButtonText: {
+    fontSize: 14,
+    fontWeight: "600",
   },
   // Compass styles
   compassContainer: {
