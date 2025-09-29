@@ -34,6 +34,7 @@ interface MiniCompassProps {
   friendBearing: number;
   friendName: string;
   distance: number;
+  onClose: () => void;
 }
 
 interface ServerLocation {
@@ -75,7 +76,7 @@ const FRIENDS: User[] = [
 const USERS = [ADMIN, ...FRIENDS];
 
 // Mini Compass Component
-function MiniCompass({ heading, friendBearing, friendName, distance }: MiniCompassProps) {
+function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: MiniCompassProps) {
   const borderColor = useThemeColor({ light: '#ddd', dark: '#444' }, 'text');
   const backgroundColor = useThemeColor({ light: '#f8f9fa', dark: '#2a2a2a' }, 'background');
   const textColor = useThemeColor({}, 'text');
@@ -94,6 +95,14 @@ function MiniCompass({ heading, friendBearing, friendName, distance }: MiniCompa
 
   return (
     <ThemedView style={[styles.compassContainer, { backgroundColor, borderColor }]}>
+      {/* Close button */}
+      <TouchableOpacity 
+        style={[styles.compassCloseButton, { backgroundColor: 'rgba(0,0,0,0.1)' }]}
+        onPress={onClose}
+      >
+        <ThemedText style={[styles.compassCloseButtonText, { color: textColor }]}>×</ThemedText>
+      </TouchableOpacity>
+      
       <ThemedText style={[styles.compassTitle, { color: textColor }]}>
         Direction to {friendName}
       </ThemedText>
@@ -666,6 +675,7 @@ export default function HomeScreen() {
           friendBearing={getFriendLocation(selectedFriend)?.bearing || 0}
           friendName={selectedFriend.username}
           distance={getFriendLocation(selectedFriend)?.distance || 0}
+          onClose={() => setSelectedFriend(null)}
         />
       )}
 
@@ -954,6 +964,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: "center",
     opacity: 0.8,
+  },
+  compassCloseButton: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
+  },
+  compassCloseButtonText: {
+    fontSize: 20,
+    fontWeight: 'bold',
   },
   notificationContainer: {
     flexDirection: 'row',
