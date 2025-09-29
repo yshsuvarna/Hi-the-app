@@ -3,11 +3,23 @@ import { ThemedView } from '@/components/themed-view';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import * as Haptics from 'expo-haptics';
 import * as Location from "expo-location";
+import * as Notifications from 'expo-notifications';
 import { Magnetometer } from "expo-sensors";
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, Animated, Button, Dimensions, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
 import { PanGestureHandler, State } from 'react-native-gesture-handler';
 import io, { Socket } from 'socket.io-client';
+
+// Configure notification behavior
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
 // --- Type definitions ---
 interface User {
@@ -48,23 +60,19 @@ interface ServerLocation {
 }
 
 // --- Configuration ---
-// For development, you can manually set your machine's IP address here
-const DEV_SERVER_IP = '192.168.1.6'; // Replace with your actual IP address
+const DEV_SERVER_IP = '192.168.1.6';
 
-// Enhanced server URL configuration with fallback
 const getServerUrl = () => {
   if (Platform.OS === 'web') {
-    // Try localhost first, then 127.0.0.1
     return 'http://localhost:3001';
   } else {
-    // Use your machine's IP for mobile
     return `http://${DEV_SERVER_IP}:3001`;
   }
 };
 
 const SERVER_URL = getServerUrl();
 
-// --- Hardcoded users (for login only) ---
+// --- Hardcoded users ---
 const ADMIN: User = { id: "0", username: "yash", password: "adminpass" };
 const FRIENDS: User[] = [
   { id: "1", username: "alice", password: "pass1" },
@@ -86,17 +94,13 @@ function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: 
   const compassSize = 120;
   const center = compassSize / 2;
   
-  // Calculate the angle difference between current heading and friend direction
   const angleDiff = friendBearing - heading;
-  
-  // Friend position on compass (relative to current heading)
   const friendAngle = (angleDiff * Math.PI) / 180;
   const friendX = center + (center - 20) * Math.sin(friendAngle);
   const friendY = center - (center - 20) * Math.cos(friendAngle);
 
   return (
     <ThemedView style={[styles.compassContainer, { backgroundColor, borderColor }]}>
-      {/* Close button */}
       <TouchableOpacity 
         style={[styles.compassCloseButton, { backgroundColor: 'rgba(0,0,0,0.1)' }]}
         onPress={onClose}
@@ -112,10 +116,7 @@ function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: 
       </ThemedText>
       
       <ThemedView style={[styles.compass, { width: compassSize, height: compassSize, borderColor }]}>
-        {/* North indicator */}
         <ThemedView style={[styles.northIndicator, { borderColor }]} />
-        
-        {/* Friend indicator */}
         <ThemedView 
           style={[
             styles.friendIndicator, 
@@ -126,11 +127,7 @@ function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: 
             }
           ]} 
         />
-        
-        {/* Center dot */}
         <ThemedView style={[styles.centerDot, { backgroundColor: textColor }]} />
-        
-        {/* Direction labels */}
         <ThemedText style={[styles.compassLabel, styles.northLabel, { color: textColor }]}>N</ThemedText>
         <ThemedText style={[styles.compassLabel, styles.eastLabel, { color: textColor }]}>E</ThemedText>
         <ThemedText style={[styles.compassLabel, styles.southLabel, { color: textColor }]}>S</ThemedText>
@@ -149,6 +146,7 @@ export default function HomeScreen() {
   const [heading, setHeading] = useState<number>(0);
   const [location, setLocation] = useState<Location.LocationObjectCoords | null>(null);
   const [latestNotification, setLatestNotification] = useState<Notification | null>(null);
+  const [successNotification, setSuccessNotification] = useState<Notification | null>(null);
   const [loginForm, setLoginForm] = useState({ username: "", password: "" });
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [selectedFriend, setSelectedFriend] = useState<User | null>(null);
@@ -156,12 +154,14 @@ export default function HomeScreen() {
   const [onlineUsers, setOnlineUsers] = useState<User[]>([]);
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [expoPushToken, setExpoPushToken] = useState<string | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
   const translateX = useRef(new Animated.Value(0)).current;
+  const successTranslateX = useRef(new Animated.Value(0)).current;
   const screenWidth = Dimensions.get('window').width;
 
-  // Theme colors - all hooks must be called at the top level
+  // Theme colors
   const backgroundColor = useThemeColor({}, 'background');
   const textColor = useThemeColor({}, 'text');
   const borderColor = useThemeColor({ light: '#ddd', dark: '#444' }, 'text');
@@ -174,7 +174,6 @@ export default function HomeScreen() {
   useEffect(() => {
     console.log('Attempting to connect to server:', SERVER_URL);
     
-    // Initialize socket connection with more robust configuration
     socketRef.current = io(SERVER_URL, {
       transports: ['websocket', 'polling'],
       timeout: 20000,
@@ -182,7 +181,6 @@ export default function HomeScreen() {
       reconnection: true,
       reconnectionDelay: 1000,
       reconnectionAttempts: 5,
-      maxReconnectionAttempts: 5
     });
 
     socketRef.current.on('connect', () => {
@@ -226,20 +224,54 @@ export default function HomeScreen() {
     });
 
     socketRef.current.on('waveSuccess', (data: { fromUserId: string, toUserId: string, fromUsername: string, message: string, distance: number }) => {
-      setLatestNotification({
-        id: Date.now().toString(),
-        msg: `${data.fromUserId === currentUser?.id ? 'You' : data.fromUsername} ${data.message}`,
-        fromUserId: data.fromUserId,
-        toUserId: data.toUserId,
-        distance: data.distance
-      });
-      
-      // Reset animation position
-      translateX.setValue(0);
+      if (data.fromUserId === currentUser?.id) {
+        // Current user is the sender - show success notification
+        setSuccessNotification({
+          id: Date.now().toString(),
+          msg: `✅ Hi sent successfully to ${data.fromUsername}!`,
+          fromUserId: data.fromUserId,
+          toUserId: data.toUserId,
+          distance: data.distance
+        });
+        
+        // Reset success animation position
+        successTranslateX.setValue(0);
+        
+        // Send push notification for sender
+        if (Platform.OS !== 'web') {
+          console.log('Sending success notification to sender');
+          sendPushNotification(
+            `✅ Hi sent successfully!`,
+            `Your hi reached ${data.fromUsername} from ${data.distance.toFixed(1)} km away`,
+            'success'
+          );
+        }
+      } else {
+        // Current user is the receiver - show incoming notification
+        setLatestNotification({
+          id: Date.now().toString(),
+          msg: `${data.fromUsername} ${data.message}`,
+          fromUserId: data.fromUserId,
+          toUserId: data.toUserId,
+          distance: data.distance
+        });
+        
+        // Reset animation position
+        translateX.setValue(0);
+        
+        // Send push notification for receiver
+        if (Platform.OS !== 'web') {
+          console.log('Sending push notification for hi from:', data.fromUsername);
+          sendPushNotification(
+            `👋 Hi from ${data.fromUsername}!`,
+            `${data.fromUsername} said hi to you from ${data.distance.toFixed(1)} km away`,
+            'incoming'
+          );
+        }
+      }
       
       // Unique haptic notification pattern for wave
       if (Platform.OS !== 'web') {
-        // Create a wave-like haptic pattern: light impact, pause, medium impact, pause, light impact
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         setTimeout(() => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -311,10 +343,8 @@ export default function HomeScreen() {
         let coords: Location.LocationObjectCoords;
         
         if (Platform.OS === 'web') {
-          // Use web geolocation API
           coords = await getWebLocation();
         } else {
-          // Use Expo Location for mobile
           let { status } = await Location.requestForegroundPermissionsAsync();
           if (status !== "granted") {
             Alert.alert("Permission Required", "Location permission is needed for the compass feature.");
@@ -326,7 +356,6 @@ export default function HomeScreen() {
         
         setLocation(coords);
         
-        // Send location to server if user is logged in
         if (currentUser && socketRef.current && isConnected) {
           socketRef.current.emit('locationUpdate', {
             userId: currentUser.id,
@@ -363,25 +392,20 @@ export default function HomeScreen() {
           speed: location.speed,
         }
       });
-    }, 5000); // Update every 5 seconds
+    }, 5000);
 
     return () => clearInterval(interval);
   }, [currentUser, location, isConnected]);
 
   // --- Compass subscription ---
   useEffect(() => {
-    // Check if we're on web platform
     if (Platform.OS === 'web') {
-      // For web, we'll simulate a compass that changes direction periodically
-      // In a real app, you might want to use device orientation API or other web APIs
       const interval = setInterval(() => {
-        // Simulate compass movement for demo purposes
         setHeading(prev => (prev + 1) % 360);
       }, 1000);
       
       return () => clearInterval(interval);
     } else {
-      // Use real magnetometer on mobile devices
       Magnetometer.setUpdateInterval(1000);
       const sub = Magnetometer.addListener((data) => {
         let angle = Math.atan2(data.y, data.x) * (180 / Math.PI);
@@ -392,8 +416,30 @@ export default function HomeScreen() {
     }
   }, []);
 
+  // --- Notification setup ---
+  useEffect(() => {
+    registerForPushNotificationsAsync().then(token => {
+      if (token) {
+        setExpoPushToken(token);
+        console.log('Push notification token:', token);
+      }
+    });
+
+    const notificationListener = Notifications.addNotificationReceivedListener(notification => {
+      console.log('Notification received:', notification);
+    });
+
+    const responseListener = Notifications.addNotificationResponseReceivedListener(response => {
+      console.log('Notification response:', response);
+    });
+
+    return () => {
+      notificationListener.remove();
+      responseListener.remove();
+    };
+  }, []);
+
   // --- Helpers ---
-  // Enhanced login function with better error handling
   async function handleLogin() {
     const { username, password } = loginForm;
     if (!username || !password) {
@@ -426,16 +472,12 @@ export default function HomeScreen() {
       if (data.success && data.user) {
         setCurrentUser(data.user);
         setLoginForm({ username: "", password: "" });
-        
-        // Load friend locations from server
         loadFriendLocations();
-        
-        // Load notifications
         loadNotifications(data.user.id);
       } else {
         Alert.alert("Error", data.message || "Invalid username or password");
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Login error:', error);
       Alert.alert("Error", `Could not connect to server: ${error.message}. Please check if the server is running on ${SERVER_URL}`);
     } finally {
@@ -460,6 +502,7 @@ export default function HomeScreen() {
     
     setCurrentUser(null);
     setLatestNotification(null);
+    setSuccessNotification(null);
     setSelectedFriend(null);
     setFriendLocations({});
     setOnlineUsers([]);
@@ -533,7 +576,6 @@ export default function HomeScreen() {
     return " NW";
   }
 
-  // --- Wave logic ---
   function waveAt(friend: User) {
     if (!location) {
       Alert.alert("Location Required", "Please wait for location to be detected.");
@@ -545,7 +587,6 @@ export default function HomeScreen() {
       return;
     }
 
-    // Send wave request to server
     socketRef.current.emit('wave', {
       fromUserId: currentUser.id,
       toUserId: friend.id,
@@ -553,7 +594,6 @@ export default function HomeScreen() {
     });
   }
 
-  // Get friend location and bearing for compass
   function getFriendLocation(friend: User): FriendLocation | null {
     const friendLocation = friendLocations[friend.id];
     if (!friendLocation || !location) return null;
@@ -564,6 +604,62 @@ export default function HomeScreen() {
     return { distance: dist, bearing: brng };
   }
 
+  // Handle swipe gesture
+  const onGestureEvent = Animated.event(
+    [{ nativeEvent: { translationX: translateX } }],
+    { useNativeDriver: true }
+  );
+
+  const onHandlerStateChange = (event: any) => {
+    if (event.nativeEvent.state === State.END) {
+      const { translationX, velocityX } = event.nativeEvent;
+      
+      if (translationX > 100 || velocityX > 500) {
+        Animated.timing(translateX, {
+          toValue: screenWidth,
+          duration: 200,
+          useNativeDriver: true,
+        }).start(() => {
+          setLatestNotification(null);
+          translateX.setValue(0);
+        });
+      } else {
+        Animated.spring(translateX, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+      }
+    }
+  };
+
+  // Handle swipe gesture for success notification
+  const onSuccessGestureEvent = Animated.event(
+    [{ nativeEvent: { translationX: successTranslateX } }],
+    { useNativeDriver: true }
+  );
+
+  const onSuccessHandlerStateChange = (event: any) => {
+    if (event.nativeEvent.state === State.END) {
+      const { translationX, velocityX } = event.nativeEvent;
+      
+      if (translationX > 100 || velocityX > 500) {
+        Animated.timing(successTranslateX, {
+          toValue: screenWidth,
+          duration: 200,
+          useNativeDriver: true,
+        }).start(() => {
+          setSuccessNotification(null);
+          successTranslateX.setValue(0);
+        });
+      } else {
+        Animated.spring(successTranslateX, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start();
+      }
+    }
+  };
+
   // --- UI ---
   if (!currentUser) {
     return (
@@ -571,7 +667,6 @@ export default function HomeScreen() {
         <ThemedText type="title" style={styles.title}>Hi The App</ThemedText>
         <ThemedText type="subtitle" style={styles.subtitle}>Login to start waving!</ThemedText>
         
-        {/* Connection status */}
         <ThemedView style={[styles.statusContainer, { backgroundColor: cardBackgroundColor }]}>
           <ThemedText style={[styles.statusText, { color: isConnected ? 'green' : 'red' }]}>
             Server: {isConnected ? 'Connected' : 'Disconnected'}
@@ -625,44 +720,12 @@ export default function HomeScreen() {
             </ThemedText>
           </TouchableOpacity>
         </ThemedView>
-
-        {/* Removed demo passwords help container */}
       </ThemedView>
     );
   }
 
   const isAdmin = currentUser.id === ADMIN.id;
   const friendsList = isAdmin ? FRIENDS : [ADMIN];
-
-  // Handle swipe gesture
-  const onGestureEvent = Animated.event(
-    [{ nativeEvent: { translationX: translateX } }],
-    { useNativeDriver: true }
-  );
-
-  const onHandlerStateChange = (event: any) => {
-    if (event.nativeEvent.state === State.END) {
-      const { translationX, velocityX } = event.nativeEvent;
-      
-      // If swiped more than 100px or with high velocity, dismiss notification
-      if (translationX > 100 || velocityX > 500) {
-        Animated.timing(translateX, {
-          toValue: screenWidth,
-          duration: 200,
-          useNativeDriver: true,
-        }).start(() => {
-          setLatestNotification(null);
-          translateX.setValue(0);
-        });
-      } else {
-        // Snap back to original position
-        Animated.spring(translateX, {
-          toValue: 0,
-          useNativeDriver: true,
-        }).start();
-      }
-    }
-  };
 
   return (
     <ThemedView style={[styles.container, { backgroundColor }]}>
@@ -700,6 +763,39 @@ export default function HomeScreen() {
         />
       )}
 
+      {successNotification && (
+        <PanGestureHandler
+          onGestureEvent={onSuccessGestureEvent}
+          onHandlerStateChange={onSuccessHandlerStateChange}
+        >
+          <Animated.View
+            style={[
+              styles.successNotificationContainer,
+              { transform: [{ translateX: successTranslateX }] }
+            ]}
+          >
+            <ThemedText style={styles.successNotificationText}>
+              {successNotification.msg}
+            </ThemedText>
+            <TouchableOpacity
+              style={styles.dismissButton}
+              onPress={() => {
+                Animated.timing(successTranslateX, {
+                  toValue: screenWidth,
+                  duration: 200,
+                  useNativeDriver: true,
+                }).start(() => {
+                  setSuccessNotification(null);
+                  successTranslateX.setValue(0);
+                });
+              }}
+            >
+              <ThemedText style={styles.dismissButtonText}>×</ThemedText>
+            </TouchableOpacity>
+          </Animated.View>
+        </PanGestureHandler>
+      )}
+
       <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Friends</ThemedText>
       <FlatList
         data={friendsList}
@@ -731,7 +827,7 @@ export default function HomeScreen() {
                   </ThemedText>
                 </TouchableOpacity>
                 <Button 
-                  title="Wave" 
+                  title="Hi!" 
                   onPress={() => waveAt(item)} 
                   disabled={!friendLocation || !isConnected}
                 />
@@ -778,6 +874,85 @@ export default function HomeScreen() {
   );
 }
 
+// Helper function to register for push notifications
+async function registerForPushNotificationsAsync() {
+  let token;
+
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync('default', {
+      name: 'default',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      lightColor: '#FF231F7C',
+    });
+  }
+
+  const { status: existingStatus } = await Notifications.getPermissionsAsync();
+  console.log('Existing notification permission status:', existingStatus);
+  let finalStatus = existingStatus;
+  
+  if (existingStatus !== 'granted') {
+    const { status } = await Notifications.requestPermissionsAsync();
+    finalStatus = status;
+    console.log('Requested notification permission status:', status);
+  }
+  
+  if (finalStatus !== 'granted') {
+    console.log('Failed to get push token for push notification!');
+    return;
+  }
+  
+  try {
+    // Try to get the push token, but handle the projectId error gracefully
+    token = (await Notifications.getExpoPushTokenAsync()).data;
+    console.log('Got push token:', token);
+  } catch (error: any) {
+    console.error('Error getting push token:', error);
+    
+    // If it's a projectId error, we can still use local notifications
+    if (error.message && error.message.includes('projectId')) {
+      console.log('Push notifications require projectId configuration. Using local notifications only.');
+      return null; // Return null to indicate we can't get push token but can still use local notifications
+    }
+  }
+
+  return token;
+}
+
+// Helper function to send push notification
+async function sendPushNotification(title: string, body: string, type: 'success' | 'incoming' = 'incoming') {
+  try {
+    console.log('Scheduling notification:', title, body);
+    
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status !== 'granted') {
+      console.log('No notification permission, requesting...');
+      const { status: newStatus } = await Notifications.requestPermissionsAsync();
+      if (newStatus !== 'granted') {
+        console.log('Still no permission after request');
+        return;
+      }
+    }
+    
+    const sound = type === 'success' ? 'default' : 'default';
+    
+    // Use local notification instead of push notification
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title,
+        body,
+        sound,
+        priority: Notifications.AndroidNotificationPriority.HIGH,
+        data: { type: 'wave', notificationType: type },
+      },
+      trigger: null, // Show immediately
+    });
+    console.log('Local notification scheduled successfully');
+  } catch (error) {
+    console.error('Error sending notification:', error);
+  }
+}
+
 const styles = StyleSheet.create({
   container: { 
     flex: 1, 
@@ -818,19 +993,6 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: 16,
     fontWeight: '600',
-  },
-  helpContainer: {
-    padding: 15,
-    borderRadius: 8,
-    width: "100%",
-    maxWidth: 300,
-  },
-  helpTitle: {
-    marginBottom: 8,
-  },
-  helpText: {
-    fontSize: 12,
-    marginBottom: 4,
   },
   header: {
     flexDirection: "row",
@@ -911,12 +1073,6 @@ const styles = StyleSheet.create({
   compassButtonText: {
     fontSize: 12,
     fontWeight: "500",
-  },
-  notification: {
-    padding: 10,
-    borderRadius: 5,
-    marginBottom: 5,
-    fontSize: 14,
   },
   // Compass styles
   compassContainer: {
@@ -1015,6 +1171,26 @@ const styles = StyleSheet.create({
   compassCloseButtonText: {
     fontSize: 20,
     fontWeight: 'bold',
+  },
+  successNotificationContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 15,
+    margin: 10,
+    borderRadius: 10,
+    backgroundColor: 'white',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+    elevation: 5,
+  },
+  successNotificationText: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '500',
+    color: 'black',
   },
   notificationContainer: {
     flexDirection: 'row',
