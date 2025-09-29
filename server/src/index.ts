@@ -283,13 +283,24 @@ io.on('connection', (socket) => {
         // Get the sender's username for the notification
         const fromUser = await db.getUserById(fromUserId);
         
-        // Notify both users
-        io.emit('waveSuccess', {
-          fromUserId,
+        // Find the receiver's socket and send notification only to them
+        const receiverSocket = Array.from(connectedUsers.entries())
+          .find(([socketId, userId]) => userId === toUserId)?.[0];
+        
+        if (receiverSocket) {
+          io.to(receiverSocket).emit('waveSuccess', {
+            fromUserId,
+            toUserId,
+            fromUsername: fromUser?.username || 'Someone',
+            message: notification.message,
+            distance
+          });
+        }
+        
+        // Send a different event to the sender to confirm their wave was successful
+        socket.emit('waveSent', {
           toUserId,
-          fromUsername: fromUser?.username || 'Someone',
-          message: notification.message,
-          distance
+          message: `You waved at ${fromUser?.username || 'someone'}!`
         });
         
       } else {
