@@ -20,7 +20,7 @@ import * as Location from "expo-location";
 import * as Notifications from 'expo-notifications';
 import { Magnetometer } from "expo-sensors";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Animated, AppState, AppStateStatus, Dimensions, FlatList, Platform, StyleSheet, TextInput, TouchableOpacity } from "react-native";
+import { Alert, Animated, AppState, AppStateStatus, Dimensions, Platform, ScrollView, StyleSheet, TextInput, TouchableOpacity } from "react-native";
 import { PanGestureHandler, State } from 'react-native-gesture-handler';
 import { io, Socket } from 'socket.io-client';
 
@@ -1186,179 +1186,181 @@ export default function HomeScreen() {
 
   return (
     <ThemedView style={[styles.container, { backgroundColor }]}>
-      {/* Enhanced status indicators */}
-      {currentUser && (
-        <ThemedView style={[styles.statusBar, { backgroundColor: cardBackgroundColor }]}>
-          <ThemedText style={[styles.statusText, { color: textColor }]}>
-            Background notifications: {backgroundLocationEnabled ? '✅ Enabled' : '❌ Disabled'}
-          </ThemedText>
-          {trackingStatus && (
-            <>
-              <ThemedText style={[styles.statusText, { color: textColor }]}>
-                User activity: {trackingStatus.inactivity.isActive ? '🟢 Active' : '🔴 Inactive'}
-                {!trackingStatus.inactivity.isActive && ` (${Math.round(trackingStatus.inactivity.inactiveTime / (60 * 1000))}m)`}
-              </ThemedText>
-              <ThemedText style={[styles.statusText, { color: textColor }]}>
-                Device motion: {trackingStatus.orientation.isTracking ? 
-                  (trackingStatus.orientation.isMoving ? '🚶 Moving' : '⏸️ Still') : 
-                  '❌ Not tracking'}
-              </ThemedText>
-            </>
-          )}
-        </ThemedView>
-      )}
-      <ThemedView style={styles.header}>
-        <ThemedText type="title" style={styles.title}>Hi, {currentUser.username}!</ThemedText>
-        <TouchableOpacity style={styles.logoutButton} onPress={logout}>
-          <ThemedText style={styles.logoutText}>Logout</ThemedText>
-        </TouchableOpacity>
-      </ThemedView>
-
-      <ThemedView style={[styles.statusContainer, { backgroundColor: cardBackgroundColor }]}>
-        <ThemedText style={[styles.statusText, { color: isConnected ? 'green' : 'red' }]}>
-          Server: {isConnected ? 'Connected' : 'Disconnected'}
-        </ThemedText>
-        {connectionError && (
-          <ThemedText style={[styles.statusText, { color: 'red', fontSize: 12 }]}>
-            {connectionError}
-          </ThemedText>
-        )}
-        <ThemedText style={styles.statusText}>Heading: {heading.toFixed(0)}</ThemedText>
-        <ThemedText style={styles.statusText}>
-          Location: {location ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : "Loading..."}
-        </ThemedText>
-        <ThemedText style={styles.statusText}>{getOnlineStatusText()}</ThemedText>
-        <ThemedText style={[styles.statusText, { color: isAdmin ? '#007AFF' : '#666' }]}>
-          Role: {isAdmin ? 'Admin' : 'User'}
-        </ThemedText>
-      </ThemedView>
-
-      {/* Mini Compass */}
-      {selectedFriend && location && (
-        <MiniCompass
-          heading={heading}
-          friendBearing={getFriendLocation(selectedFriend)?.bearing || 0}
-          friendName={selectedFriend.username}
-          distance={getFriendLocation(selectedFriend)?.distance || 0}
-          onClose={() => setSelectedFriend(null)}
-        />
-      )}
-
-      {/* White Success Notification */}
-      {successNotification && (
-        <PanGestureHandler
-          onGestureEvent={onSuccessGestureEvent}
-          onHandlerStateChange={onSuccessHandlerStateChange}
-        >
-          <Animated.View
-            style={[
-              styles.successNotificationContainer,
-              { transform: [{ translateX: successTranslateX }] }
-            ]}
-          >
-            <ThemedText style={styles.successNotificationText}>
-              {successNotification.msg}
+      <ScrollView 
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollViewContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Enhanced status indicators */}
+        {/* {currentUser && (
+          <ThemedView style={[styles.statusBar, { backgroundColor: cardBackgroundColor }]}>
+            <ThemedText style={[styles.statusText, { color: textColor }]}>
+              Background notifications: {backgroundLocationEnabled ? '✅ Enabled' : '❌ Disabled'}
             </ThemedText>
-            <TouchableOpacity
-              style={styles.dismissButton}
-              onPress={() => {
-                Animated.timing(successTranslateX, {
-                  toValue: screenWidth,
-                  duration: 200,
-                  useNativeDriver: true,
-                }).start(() => {
-                  setSuccessNotification(null);
-                  successTranslateX.setValue(0);
-                });
-              }}
+            {trackingStatus && (
+              <>
+                <ThemedText style={[styles.statusText, { color: textColor }]}>
+                  User activity: {trackingStatus.inactivity.isActive ? '🟢 Active' : '🔴 Inactive'}
+                  {!trackingStatus.inactivity.isActive && ` (${Math.round(trackingStatus.inactivity.inactiveTime / (60 * 1000))}m)`}
+                </ThemedText>
+                <ThemedText style={[styles.statusText, { color: textColor }]}>
+                  Device motion: {trackingStatus.orientation.isTracking ? 
+                    (trackingStatus.orientation.isMoving ? '🚶 Moving' : '⏸️ Still') : 
+                    '❌ Not tracking'}
+                </ThemedText>
+              </>
+            )}
+          </ThemedView>
+        )} */}
+        <ThemedView style={styles.header}>
+          <ThemedText type="title" style={styles.title}>Hi, {currentUser.username}!</ThemedText>
+          <TouchableOpacity style={styles.logoutButton} onPress={logout}>
+            <ThemedText style={styles.logoutText}>Logout</ThemedText>
+          </TouchableOpacity>
+        </ThemedView>
+
+        <ThemedView style={[styles.statusContainer, { backgroundColor: cardBackgroundColor }]}>
+          <ThemedText style={[styles.statusText, { color: isConnected ? 'green' : 'red' }]}>
+            Server: {isConnected ? 'Connected' : 'Disconnected'}
+          </ThemedText>
+          {connectionError && (
+            <ThemedText style={[styles.statusText, { color: 'red', fontSize: 12 }]}>
+              {connectionError}
+            </ThemedText>
+          )}
+          <ThemedText style={styles.statusText}>Heading: {heading.toFixed(0)}</ThemedText>
+          <ThemedText style={styles.statusText}>
+            Location: {location ? `${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}` : "Loading..."}
+          </ThemedText>
+          <ThemedText style={styles.statusText}>{getOnlineStatusText()}</ThemedText>
+          <ThemedText style={[styles.statusText, { color: isAdmin ? '#007AFF' : '#666' }]}>
+            Role: {isAdmin ? 'Admin' : 'User'}
+          </ThemedText>
+        </ThemedView>
+
+        {/* Mini Compass */}
+        {selectedFriend && location && (
+          <MiniCompass
+            heading={heading}
+            friendBearing={getFriendLocation(selectedFriend)?.bearing || 0}
+            friendName={selectedFriend.username}
+            distance={getFriendLocation(selectedFriend)?.distance || 0}
+            onClose={() => setSelectedFriend(null)}
+          />
+        )}
+
+        {/* White Success Notification */}
+        {successNotification && (
+          <PanGestureHandler
+            onGestureEvent={onSuccessGestureEvent}
+            onHandlerStateChange={onSuccessHandlerStateChange}
+          >
+            <Animated.View
+              style={[
+                styles.successNotificationContainer,
+                { transform: [{ translateX: successTranslateX }] }
+              ]}
             >
-              <ThemedText style={styles.dismissButtonText}></ThemedText>
-            </TouchableOpacity>
-          </Animated.View>
-        </PanGestureHandler>
-      )}
+              <ThemedText style={styles.successNotificationText}>
+                {successNotification.msg}
+              </ThemedText>
+              <TouchableOpacity
+                style={styles.dismissButton}
+                onPress={() => {
+                  Animated.timing(successTranslateX, {
+                    toValue: screenWidth,
+                    duration: 200,
+                    useNativeDriver: true,
+                  }).start(() => {
+                    setSuccessNotification(null);
+                    successTranslateX.setValue(0);
+                  });
+                }}
+              >
+                <ThemedText style={styles.dismissButtonText}></ThemedText>
+              </TouchableOpacity>
+            </Animated.View>
+          </PanGestureHandler>
+        )}
 
-      {/* Single Incoming Notification */}
-      {incomingNotification && (
-        <SingleIncomingNotification
-          key={incomingNotification.id}
-          notification={incomingNotification}
-          onComplete={handleIncomingNotificationComplete}
-          onDismiss={handleIncomingNotificationDismiss}
+        {/* Single Incoming Notification */}
+        {incomingNotification && (
+          <SingleIncomingNotification
+            key={incomingNotification.id}
+            notification={incomingNotification}
+            onComplete={handleIncomingNotificationComplete}
+            onDismiss={handleIncomingNotificationDismiss}
+          />
+        )}
+
+        {/* Custom Alert */}
+        <CustomAlert
+          visible={customAlert.visible}
+          title={customAlert.title}
+          message={customAlert.message}
+          onClose={() => setCustomAlert(prev => ({ ...prev, visible: false }))}
         />
-      )}
 
-      {/* Custom Alert */}
-      <CustomAlert
-        visible={customAlert.visible}
-        title={customAlert.title}
-        message={customAlert.message}
-        onClose={() => setCustomAlert(prev => ({ ...prev, visible: false }))}
-      />
-
-
-      <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Friends</ThemedText>
-      <FlatList
-        data={friendsList}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => {
-          const friendLocation = getFriendLocation(item);
-          const isOnline = onlineUsers.some(user => user.id === item.id);
-          return (
-            <ThemedView style={[styles.friendItem, { borderColor }]}>
-              <ThemedView style={styles.friendInfo}>
-                <ThemedView style={styles.friendNameContainer}>
-                  <ThemedText style={[styles.friendName, { color: textColor }]}>{item.username}</ThemedText>
-                  <ThemedView style={[styles.onlineIndicator, { backgroundColor: isOnline ? 'green' : 'gray' }]} />
-                  {item.isAdmin && (
-                    <ThemedView style={[styles.adminBadge, { backgroundColor: '#007AFF' }]}>
-                      <ThemedText style={[styles.adminBadgeText, { color: 'white' }]}>ADMIN</ThemedText>
-                    </ThemedView>
+        <ThemedText type="defaultSemiBold" style={styles.sectionTitle}>Friends</ThemedText>
+        <ThemedView style={styles.friendsContainer}>
+          {friendsList.map((item) => {
+            const friendLocation = getFriendLocation(item);
+            const isOnline = onlineUsers.some(user => user.id === item.id);
+            return (
+              <ThemedView key={item.id} style={[styles.friendItem, { borderColor }]}>
+                <ThemedView style={styles.friendInfo}>
+                  <ThemedView style={styles.friendNameContainer}>
+                    <ThemedText style={[styles.friendName, { color: textColor }]}>{item.username}</ThemedText>
+                    <ThemedView style={[styles.onlineIndicator, { backgroundColor: isOnline ? 'green' : 'gray' }]} />
+                    {item.isAdmin && (
+                      <ThemedView style={[styles.adminBadge, { backgroundColor: '#007AFF' }]}>
+                        <ThemedText style={[styles.adminBadgeText, { color: 'white' }]}>ADMIN</ThemedText>
+                      </ThemedView>
+                    )}
+                  </ThemedView>
+                  {friendLocation && (
+                    <ThemedText style={[styles.friendDistance, { color: textColor }]}>
+                      {friendLocation.distance.toFixed(1)} km  {directionArrow(friendLocation.bearing)}
+                    </ThemedText>
                   )}
                 </ThemedView>
-                {friendLocation && (
-                  <ThemedText style={[styles.friendDistance, { color: textColor }]}>
-                    {friendLocation.distance.toFixed(1)} km  {directionArrow(friendLocation.bearing)}
-                  </ThemedText>
-                )}
+                <ThemedView style={styles.friendActions}>
+                  <TouchableOpacity 
+                    style={[
+                      styles.hiButton, 
+                      { 
+                        backgroundColor: isOnline ? accentColor : '#ccc',
+                        opacity: (!friendLocation || !isConnected) ? 0.5 : 1
+                      }
+                    ]}
+                    onPress={() => {
+                      recordUserActivity();
+                      waveAt(item);
+                    }} 
+                    disabled={!friendLocation || !isConnected}
+                  >
+                    <ThemedText style={[styles.hiButtonText, { color: isOnline ? 'white' : '#666' }]}>
+                      Hi!
+                    </ThemedText>
+                  </TouchableOpacity>
+                  <TouchableOpacity 
+                    style={[styles.compassButton, { borderColor }]}
+                    onPress={() => {
+                      recordUserActivity();
+                      setSelectedFriend(selectedFriend?.id === item.id ? null : item);
+                    }}
+                    disabled={!friendLocation}
+                  >
+                    <ThemedText style={[styles.compassButtonText, { color: textColor }]}>
+                      {selectedFriend?.id === item.id ? 'Hide' : 'Show'} Compass
+                    </ThemedText>
+                  </TouchableOpacity>
+                </ThemedView>
               </ThemedView>
-              <ThemedView style={styles.friendActions}>
-                <TouchableOpacity 
-                  style={[
-                    styles.hiButton, 
-                    { 
-                      backgroundColor: isOnline ? accentColor : '#ccc',
-                      opacity: (!friendLocation || !isConnected) ? 0.5 : 1
-                    }
-                  ]}
-                  onPress={() => {
-                    recordUserActivity();
-                    waveAt(item);
-                  }} 
-                  disabled={!friendLocation || !isConnected}
-                >
-                  <ThemedText style={[styles.hiButtonText, { color: isOnline ? 'white' : '#666' }]}>
-                    Hi!
-                  </ThemedText>
-                </TouchableOpacity>
-                <TouchableOpacity 
-                  style={[styles.compassButton, { borderColor }]}
-                  onPress={() => {
-                    recordUserActivity();
-                    setSelectedFriend(selectedFriend?.id === item.id ? null : item);
-                  }}
-                  disabled={!friendLocation}
-                >
-                  <ThemedText style={[styles.compassButtonText, { color: textColor }]}>
-                    {selectedFriend?.id === item.id ? 'Hide' : 'Show'} Compass
-                  </ThemedText>
-                </TouchableOpacity>
-              </ThemedView>
-            </ThemedView>
-          );
-        }}
-      />
-
+            );
+          })}
+        </ThemedView>
+      </ScrollView>
     </ThemedView>
   );
 }
@@ -1450,6 +1452,19 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingTop: 60,
   },
+  scrollView: {
+    flex: 1,
+    width: '100%',
+  },
+  scrollViewContent: {
+    alignItems: 'center',
+    paddingBottom: 20,
+  },
+  friendsContainer: {
+    width: '100%',
+    marginBottom: 20,
+    paddingHorizontal: 0,
+  },
   title: { 
     marginBottom: 10,
   },
@@ -1520,8 +1535,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    margin: 5,
-    width: "100%",
+    marginHorizontal: 5,
+    marginVertical: 5,
     padding: 10,
     borderRadius: 8,
     borderWidth: 1,
