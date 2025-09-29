@@ -178,13 +178,18 @@ function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: 
   const friendX = center + (center - 20) * Math.sin(friendAngle);
   const friendY = center - (center - 20) * Math.cos(friendAngle);
 
+  // Calculate turn direction and intensity
+  const turnDirection = angleDiff > 0 ? 'right' : 'left';
+  const turnAngle = Math.abs(angleDiff);
+  const isCloseToTarget = turnAngle < 15; // Within 15 degrees
+
   return (
     <ThemedView style={[styles.compassContainer, { backgroundColor, borderColor }]}>
       <TouchableOpacity 
         style={[styles.compassCloseButton, { backgroundColor: 'rgba(0,0,0,0.1)' }]}
         onPress={onClose}
       >
-        <ThemedText style={[styles.compassCloseButtonText, { color: textColor }]}></ThemedText>
+        <ThemedText style={[styles.compassCloseButtonText, { color: textColor }]}>×</ThemedText>
       </TouchableOpacity>
       
       <ThemedText style={[styles.compassTitle, { color: textColor }]}>
@@ -195,18 +200,55 @@ function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: 
       </ThemedText>
       
       <ThemedView style={[styles.compass, { width: compassSize, height: compassSize, borderColor }]}>
+        {/* North indicator */}
         <ThemedView style={[styles.northIndicator, { borderColor }]} />
+        
+        {/* Red marker for sender (you) - always at the top */}
+        <ThemedView 
+          style={[
+            styles.senderIndicator, 
+            { 
+              backgroundColor: '#FF4444',
+              borderColor: '#FFFFFF',
+              borderWidth: 2
+            }
+          ]} 
+        />
+        
+        {/* Friend indicator (blue) */}
         <ThemedView 
           style={[
             styles.friendIndicator, 
             { 
               left: friendX - 8, 
               top: friendY - 8,
-              backgroundColor: accentColor 
+              backgroundColor: accentColor,
+              borderColor: '#FFFFFF',
+              borderWidth: 2
             }
           ]} 
         />
+        
+        {/* Center dot */}
         <ThemedView style={[styles.centerDot, { backgroundColor: textColor }]} />
+        
+        {/* Turn direction arrow */}
+        {!isCloseToTarget && (
+          <ThemedView 
+            style={[
+              styles.turnArrow,
+              {
+                backgroundColor: turnDirection === 'right' ? '#4CAF50' : '#FF9800'
+              }
+            ]}
+          >
+            <ThemedText style={styles.turnArrowText}>
+              {turnDirection === 'right' ? '→' : '←'}
+            </ThemedText>
+          </ThemedView>
+        )}
+        
+        {/* Compass labels */}
         <ThemedText style={[styles.compassLabel, styles.northLabel, { color: textColor }]}>N</ThemedText>
         <ThemedText style={[styles.compassLabel, styles.eastLabel, { color: textColor }]}>E</ThemedText>
         <ThemedText style={[styles.compassLabel, styles.southLabel, { color: textColor }]}>S</ThemedText>
@@ -214,8 +256,23 @@ function MiniCompass({ heading, friendBearing, friendName, distance, onClose }: 
       </ThemedView>
       
       <ThemedText style={[styles.compassInstruction, { color: textColor }]}>
-        Turn {angleDiff > 0 ? 'right' : 'left'} {Math.abs(angleDiff).toFixed(0)} to face {friendName}
+        {isCloseToTarget ? 
+          `🎯 You're facing ${friendName}!` : 
+          `Turn ${turnDirection} ${turnAngle.toFixed(0)}° to face ${friendName}`
+        }
       </ThemedText>
+      
+      {/* Visual turn indicator */}
+      <ThemedView style={styles.turnIndicatorContainer}>
+        <ThemedView style={[styles.turnIndicator, { backgroundColor: isCloseToTarget ? '#4CAF50' : (turnDirection === 'right' ? '#4CAF50' : '#FF9800') }]}>
+          <ThemedText style={styles.turnIndicatorText}>
+            {isCloseToTarget ? '✓' : (turnDirection === 'right' ? '→' : '←')}
+          </ThemedText>
+        </ThemedView>
+        <ThemedText style={[styles.turnIndicatorLabel, { color: textColor }]}>
+          {isCloseToTarget ? 'Aligned!' : `Turn ${turnDirection}`}
+        </ThemedText>
+      </ThemedView>
     </ThemedView>
   );
 }
@@ -1449,6 +1506,33 @@ const styles = StyleSheet.create({
     height: 16,
     borderRadius: 8,
   },
+  senderIndicator: {
+    position: "absolute",
+    top: 2,
+    left: "50%",
+    marginLeft: -8,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+  },
+  turnArrow: {
+    position: "absolute",
+    top: "50%",
+    left: "50%",
+    marginTop: -15,
+    marginLeft: -15,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    opacity: 0.8,
+  },
+  turnArrowText: {
+    color: 'white',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
   centerDot: {
     position: "absolute",
     top: "50%",
@@ -1488,6 +1572,29 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: "center",
     opacity: 0.8,
+  },
+  turnIndicatorContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+    gap: 8,
+  },
+  turnIndicator: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  turnIndicatorText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  turnIndicatorLabel: {
+    fontSize: 12,
+    fontWeight: '500',
   },
   compassCloseButton: {
     position: 'absolute',
